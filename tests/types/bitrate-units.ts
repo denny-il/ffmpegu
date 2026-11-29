@@ -1,6 +1,6 @@
 /**
  * Type-level contract of the bitrate unit argument. Compiled by
- * `tsc -p tsconfig.test.json`, never executed.
+ * `pnpm run typecheck`, never executed.
  */
 import { options } from "../../src/index.ts"
 

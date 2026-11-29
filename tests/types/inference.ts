@@ -1,6 +1,6 @@
 /**
  * Type-level contract of the public API. Compiled with
- * `tsc -p tests/types`, never executed.
+ * `pnpm run typecheck`, never executed.
  */
 import type { Readable } from "node:stream"
 import {

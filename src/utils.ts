@@ -45,7 +45,9 @@ export const isTimeObject = (value: unknown): value is FFmpeguTimeObject =>
 
 // Native getters throw for anything without Temporal.Duration's internal
 // slots, so they recognise Durations from other realms (where `instanceof`
-// fails) and reject lookalike objects and proxies.
+// fails) and reject lookalike objects and proxies. The getter is always
+// invoked with `.call(value)`.
+// oxlint-disable-next-line typescript/unbound-method
 const temporalDurationSign = Object.getOwnPropertyDescriptor(
   Temporal.Duration.prototype,
   "sign"

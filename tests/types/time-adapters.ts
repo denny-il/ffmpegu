@@ -1,6 +1,6 @@
 /**
  * Type-level contract of the `time` adapters. Compiled by
- * `tsc -p tsconfig.test.json`, never executed.
+ * `pnpm run typecheck`, never executed.
  */
 import { Duration } from "effect"
 import { Options, filters, options, time } from "../../src/index.ts"

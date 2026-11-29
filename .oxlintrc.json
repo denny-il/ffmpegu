@@ -12,7 +12,7 @@
 	"rules": {
 		// The public API re-exports static factories (`Options.create`,
 		// `Command.make`) as plain functions, and none of them use `this`.
-		"typescript/unbound-method": "off"
+		"typescript/unbound-method": ["error", { "ignoreStatic": true }]
 	},
 	"overrides": [
 		{
