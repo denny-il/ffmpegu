@@ -4,7 +4,7 @@ Notable changes to ffmpegu, newest first. Versions follow [semantic versioning](
 
 Releases before 0.6.0 are described in the [GitHub releases](https://github.com/denny-il/ffmpegu/releases).
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-11-30)
 
 The public API now has one name per concept. Builders, helpers, and their types live in three namespaces, `Options`, `Filter`, and `Time`, and commands run through the `FFmpeg` and `FFprobe` services. One process can now write any number of outputs read as streams: by functions the library runs (`Output.toStream((stream) => effect)`), or by the caller through `FFmpeg.start`. This release is breaking and ships no compatibility aliases.
 
@@ -128,3 +128,7 @@ const program = FFmpeg.run(command)
 
 - A record entry set to `undefined`, such as `{ crf: undefined }`, is omitted. It used to render `-crf undefined`.
 - An argument that renders several filters, passed to `Options.videoFilter` or `Options.audioFilter`, is joined into one chain. It used to spill into separate argv tokens, which FFmpeg read as output files. A bundle passed there must therefore hold filters only; give other options, such as `Options.noAudio()`, to the output.
+
+### Agent skill
+
+- The skill shipped in `skills/ffmpegu` is rewritten for this API and is about a quarter of its former size: `SKILL.md` plus the `building`, `running`, `setup`, `probe`, and `errors` references. The `video`, `audio`, `streaming`, and `recipes` references are removed.
