@@ -65,9 +65,9 @@ jobs:
       - run: pnpm run test:bun
       - run: pnpm run test:package
 
-      # `check` already built dist and the tests ran above, so lifecycle
-      # scripts (prepublish rebuilds and retests) are skipped. A version that
-      # is already on npm is skipped too, so a rerun can finish the release.
+      # `check` already built dist and the tests ran above, so publish skips
+      # lifecycle scripts instead of rebuilding. A version that is already on
+      # npm is skipped too, so a rerun can finish the release.
       - name: Dry-run publish and publish
         run: |
           if npm view "ffmpegu@$VERSION" version >/dev/null 2>&1; then
