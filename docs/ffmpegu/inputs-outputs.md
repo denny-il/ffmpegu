@@ -89,7 +89,7 @@ const both = FFmpeg.run(
 
 - The function's error and requirement types flow into the command, like a sink's. Its return value is ignored.
 - It must read its stream to the end: returning early fails the run with `OutputError` reason `SinkEndedEarly`, as a sink completing early does.
-- Its stream ends only after FFmpeg exited with code 0. When the run fails, or the output's pipe fails, the function is interrupted (its `Effect.onInterrupt` and finalizers run) and the run fails with the first failure.
+- Its stream ends only after FFmpeg exited with code 0. When the run fails, or the output's pipe fails, the function is interrupted (its `Effect.onInterrupt` and finalizers run) and the run fails with the first failure. A pipe failure reaches the function when it pulls the next chunk, like a sink: the chunk it is handling is finished first.
 - A function may never be called at all, if the run fails before the library starts it.
 - Consumers are independent: one function can finish, and commit what it wrote, before another fails the run.
 

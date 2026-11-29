@@ -312,6 +312,51 @@ describe("FFmpeg.start", () => {
     })
   )
 
+  it.live(
+    "a reader interrupted while waiting for the outcome fails the run",
+    () =>
+      Effect.gen(function* () {
+        const { layer, next } = yield* setup()
+        const drained = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const command = Command.make({
+          inputs: [Input.fromFile("in.mp4")],
+          outputs: [
+            ogg,
+            // Keeps the run going after ffmpeg exited and every byte was read.
+            Output.toStream((stream) =>
+              Stream.runDrain(stream).pipe(
+                Effect.andThen(Deferred.succeed(drained, undefined)),
+                Effect.andThen(Deferred.await(release))
+              )
+            )
+          ]
+        })
+        const fiber = yield* fork(
+          layer,
+          Effect.gen(function* () {
+            const running = yield* FFmpeg.start(command)
+            const reader = yield* Effect.forkChild(
+              Stream.runDrain(running.read(ogg))
+            )
+            const result = yield* Effect.forkChild(Effect.exit(running.result))
+            yield* Deferred.await(drained)
+            // The reader has taken its last chunk and waits for the outcome.
+            yield* Effect.sleep("50 millis")
+            yield* Fiber.interrupt(reader)
+            yield* Deferred.succeed(release, undefined)
+            return yield* Fiber.join(result)
+          })
+        )
+        const process = yield* next
+        yield* process.exit(0)
+
+        const error = failure(yield* Fiber.join(fiber))
+        assert.instanceOf(error, OutputError)
+        assert.strictEqual(error.reason._tag, "ReaderStoppedEarly")
+      })
+  )
+
   it.effect("a consumer failing stops its reader, failing the run", () =>
     Effect.gen(function* () {
       const { layer, next } = yield* setup()

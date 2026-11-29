@@ -95,7 +95,7 @@ const result = Effect.scoped(
 - `read(output)` has one chunk in flight, so a reader that stops pulling pauses FFmpeg. It ends after FFmpeg exited with code 0 and the whole run succeeded; otherwise it fails with the same cause as `result`, after the chunks already emitted. Each output can be read once per run; a second read or an output of another command fails that stream with `CommandError` (`StreamOutput`).
 - Read every caller-read output, all at the same time. An unread output stalls FFmpeg once its pipe is full, and so does reading them one after the other. This cannot be detected.
 - A reader released before its end (`Stream.take`, a failing consumer, interruption) fails the run with `OutputError` (`ReaderStoppedEarly`) and terminates FFmpeg. That failure is never a defect.
-- `result` succeeds once FFmpeg exited with code 0 and every sink, function, and reader finished. It can be awaited several times. A failure that neither `result` nor a `read` stream delivered becomes a defect when the scope closes. A success nobody awaited, or a run interrupted by the scope, reports nothing.
+- `result` succeeds once FFmpeg exited with code 0 and every sink, function, and reader finished. It can be awaited several times. A failure that neither `result` nor a `read` stream delivered becomes a defect when the scope closes. A run that only failed because a reader stopped early, a success nobody awaited, and a run interrupted by the scope report nothing.
 - Consumers commit independently: one can finish before another fails the run. A function output may never be called if the run fails first.
 
 ## Progress

@@ -95,7 +95,8 @@ export interface StartOptions {
  *
  * A failure that neither `result` nor a `read` stream delivered by the time
  * the scope closes is raised as a defect then, since the scope may belong to
- * code whose error type does not mention it.
+ * code whose error type does not mention it. A run that only failed because
+ * a reader stopped early is not: the reader's owner stopped it.
  */
 export interface Running<E> {
   /**
@@ -433,11 +434,15 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
             )
           }
           claimed.add(target)
+          // Set once the run's outcome reached this reader. One interrupted
+          // while still waiting for it did not reach the end of its stream.
           let settled = false
           const outcome = awaitRun(fiber, observed).pipe(
-            Effect.onExit(() =>
+            Effect.onExit((exit) =>
               Effect.sync(() => {
-                settled = true
+                settled = !(
+                  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+                )
               })
             )
           )
