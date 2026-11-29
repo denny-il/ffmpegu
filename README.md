@@ -148,7 +148,7 @@ FFmpeg.run(command).pipe(
 
 ## Behavior
 
-- `FFmpeg.run` succeeds only after FFmpeg exits with code 0 and every output sink and function has finished. Sinks, functions, and readers never see the end of an output from a failed run.
+- `FFmpeg.run` succeeds only after FFmpeg exits with code 0 and every output sink and function has finished. Sinks and functions never see the end of an output unless FFmpeg exited with code 0, and a reader's stream ends only once the whole run succeeded. Sinks and functions finish independently: after a successful exit one can complete before another fails the run.
 - Interruption, including `Effect.timeout`, terminates the process and releases resources. There is no `AbortSignal` and no hidden runtime.
 - File paths are passed to FFmpeg, keeping seeking and protocol support. Stream inputs and outputs use dedicated pipes and need pipe-friendly formats.
 - Commands can be executed repeatedly; stream resources are acquired afresh each time. Outputs are not atomic, and nothing is retried automatically.
