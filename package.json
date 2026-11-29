@@ -43,8 +43,8 @@
 		}
 	},
 	"scripts": {
-		"build": "rm -rf dist && tsc -p tsconfig.build.json",
-		"dev": "tsc --watch",
+		"build": "rm -rf dist && tsrs -p tsconfig.build.json",
+		"dev": "tsrs --watch",
 		"test": "vitest run",
 		"test:integration": "vitest run tests/integration",
 		"test:unit": "vitest run tests/unit",
@@ -53,23 +53,24 @@
 		"lint": "oxlint src tests",
 		"format": "oxfmt --write src tests *.json *.ts .github/workflows",
 		"format:check": "oxfmt --check src tests *.json *.ts .github/workflows",
-		"typecheck": "tsc -p tsconfig.test.json",
+		"typecheck": "tsrs -p tsconfig.test.json",
 		"test:node": "FFMPEGU_TEST_RUNTIME=node node node_modules/vitest/vitest.mjs run",
 		"test:bun": "FFMPEGU_TEST_RUNTIME=bun bun --bun node_modules/vitest/vitest.mjs run",
 		"test:package": "vitest run --config vitest.package.config.ts",
 		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run build"
 	},
 	"devDependencies": {
-		"@effect/platform-bun": "4.1.1",
-		"@effect/platform-node": "4.1.1",
-		"@effect/vitest": "4.1.1",
-		"@types/node": "^26.6.5",
-		"@vitest/coverage-v8": "5.0.4",
-		"effect": "4.1.1",
-		"oxfmt": "0.73.0",
-		"oxlint": "1.88.0",
+		"@effect/platform-bun": "4.1.7",
+		"@effect/platform-node": "4.1.7",
+		"@effect/vitest": "4.1.7",
+		"@types/node": "^26.6.11",
+		"@vitest/coverage-v8": "5.1.2",
+		"effect": "4.1.7",
+		"oxfmt": "0.80.0",
+		"oxlint": "1.95.0",
+		"tsrs": "7.1.0-beta.tsrs5",
 		"typescript": "7.0.2",
-		"vitest": "5.0.4"
+		"vitest": "5.1.2"
 	},
 	"peerDependencies": {
 		"effect": "^4.0.0"
@@ -78,5 +79,5 @@
 		"bun": ">=1.4.3",
 		"node": ">=26.3.0"
 	},
-	"packageManager": "pnpm@12.15.0"
+	"packageManager": "pnpm@12.23.0"
 }

@@ -138,7 +138,7 @@ const durationToMicroseconds = (value: FFmpeguDurationValue): bigint => {
   // Calendar units have no fixed length without a reference date.
   if (d.years !== 0 || d.months !== 0 || d.weeks !== 0) {
     throw new RangeError(
-      `A Temporal.Duration time value cannot contain years, months, or weeks: ${d}`
+      `A Temporal.Duration time value cannot contain years, months, or weeks: ${d.toString()}`
     )
   }
   // `total()` returns a number, which rounds beyond 2^53 units. The fields
