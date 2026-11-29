@@ -20,7 +20,7 @@ export class FFmpeguReferences implements FFmpeguReferencesInterface {
 
   set(ref: object, index: number): void {
     if (this.has(ref)) {
-      throw new Error(`Reference already exists: ${ref}`)
+      throw new Error("Reference already exists")
     }
     if (index < 0) {
       throw new Error(`Reference index must be non-negative, got: ${index}`)

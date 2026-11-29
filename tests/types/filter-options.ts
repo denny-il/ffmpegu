@@ -1,6 +1,6 @@
 /**
  * Type-level contract of the typed filter helpers. Compiled by
- * `tsc -p tsconfig.test.json`, never executed.
+ * `pnpm run typecheck`, never executed.
  */
 import type { ScaleOptions } from "../../src/filters/index.ts"
 import { filters } from "../../src/index.ts"

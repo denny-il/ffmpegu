@@ -1,6 +1,6 @@
 /**
  * Type-level contract of the open `hls()` and `dash()` helpers. Compiled by
- * `tsc -p tsconfig.test.json`, never executed.
+ * `pnpm run typecheck`, never executed.
  */
 import { Duration } from "effect"
 import type { FFmpeguDashOptions } from "../../src/options/index.ts"
