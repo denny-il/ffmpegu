@@ -8,15 +8,15 @@ Read these in order the first time.
 
 1. [Getting started](ffmpegu/getting-started.md): install, the describe/compile/execute model, and providing the services.
 2. [Commands](ffmpegu/command.md): building commands, stream references, compiling, and validation rules.
-3. [Inputs and outputs](ffmpegu/inputs-outputs.md): files and URLs, Effect streams and sinks, pipe format requirements.
-4. [Running FFmpeg](ffmpegu/running.md): `FFmpeg.run`, streaming output, progress, cancellation, concurrency, and tracing.
+3. [Inputs and outputs](ffmpegu/inputs-outputs.md): files and URLs, Effect streams, sinks and function outputs, outputs you read, pipe format requirements.
+4. [Running FFmpeg](ffmpegu/running.md): `FFmpeg.run`, `FFmpeg.stream` and `FFmpeg.start`, progress, cancellation, concurrency, and tracing.
 5. [FFprobe](ffmpegu/ffprobe.md): probing, selecting metadata, and decoding with your own schema.
 
 ## Reference
 
 - [Options](ffmpegu/options.md): raw option forms, every helper and the flags it renders, time values, HLS and DASH.
 - [Filters](ffmpegu/filters.md): chains, graphs, labels, value escaping, and every typed filter helper.
-- [Errors and types](ffmpegu/errors.md): tagged errors and reasons, sensitive diagnostics, and the `E`/`R`/`S` type parameters.
+- [Errors and types](ffmpegu/errors.md): tagged errors and reasons, sensitive diagnostics, and the `E`/`R` type parameters.
 - [Configuration and testing](ffmpegu/configuration.md): Layer options, `layerConfig`, and testing with mocks.
 - [Recipes](ffmpegu/recipes.md): complete examples for common media tasks.
 
@@ -29,7 +29,7 @@ Read these in order the first time.
 | `Filter`                               | Filters (`Filter.make`), typed helpers, chains, graphs, and labels |
 | `Time`                                 | `Time.seconds(d)` and `Time.timestamp(d)` time value adapters     |
 | `FFmpeg`, `FFprobe`                    | Effect services with `layer` and `layerConfig`                     |
-| `FFmpeg.run`, `FFmpeg.stream`, `FFprobe.probe`, `FFprobe.probeWith`  | Execution Effects and Streams that use the services                |
+| `FFmpeg.run`, `FFmpeg.stream`, `FFmpeg.start`, `FFprobe.probe`, `FFprobe.probeWith` | Execution Effects and Streams that use the services |
 | `Argument`                             | Base class for your own option and filter values                   |
 | `CommandError`, `ExitError`, …         | Tagged errors and their reasons                                    |
 | `ProbeResult`, `ProjectedProbeResult`, … | Probe result schemas                                             |

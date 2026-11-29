@@ -73,7 +73,7 @@ it("maps only the video stream", () => {
 
 ### Code that uses the services
 
-Replace the services with `Layer.mock`. It takes a partial implementation; members left out die with an "unimplemented" defect when called. Callers of `FFmpeg.run` and `FFmpeg.stream` keep their command's error and requirement types, so the mock does not need to be generic.
+Replace the services with `Layer.mock`. It takes a partial implementation; members left out die with an "unimplemented" defect when called, so mock the ones your code calls: `run`, `stream`, or `start`. Callers of `FFmpeg.run`, `FFmpeg.stream`, and `FFmpeg.start` keep their command's error and requirement types, so the mock does not need to be generic.
 
 ```ts
 import { expect, it } from "@effect/vitest"

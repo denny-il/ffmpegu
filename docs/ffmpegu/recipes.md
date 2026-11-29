@@ -132,19 +132,41 @@ Feed an Effect `Stream` in and read the result as a `Stream`, for example to con
 import { Stream } from "effect"
 import { Command, FFmpeg, Input, Output } from "ffmpegu"
 
-export const toOpus = <E, R>(upload: Stream.Stream<Uint8Array, E, R>) =>
-  FFmpeg.stream(
-    Command.make({
-      inputs: [Input.fromStream(upload)],
-      outputs: [
-        Output.toStream({ vn: true, "c:a": "libopus", "b:a": "64k", f: "ogg" })
-      ]
-    })
+export const toOpus = <E, R>(upload: Stream.Stream<Uint8Array, E, R>) => {
+  const opus = Output.toStream({ vn: true, "c:a": "libopus", "b:a": "64k", f: "ogg" })
+  return FFmpeg.stream(
+    Command.make({ inputs: [Input.fromStream(upload)], outputs: [opus] }),
+    opus
   )
+}
 // Stream<Uint8Array, FFmpegError | E, FFmpeg | R>
 ```
 
 The input format is probed from the bytes here. Raw formats need an explicit `f` (plus parameters such as `ar` and `ac`) as input options. Containers that need seeking, such as MP4 with its index at the end, cannot be read from a pipe even with `f` set: write them to a temporary file and use `Input.fromFile`.
+
+## Encode several formats in one pass
+
+One FFmpeg process can write any number of outputs. Hand each to a function that consumes it, here an upload, and run the command as usual:
+
+```ts
+import { Effect, type Stream } from "effect"
+import { Command, FFmpeg, Input, Output } from "ffmpegu"
+
+declare const upload: (key: string, bytes: Stream.Stream<Uint8Array>) => Effect.Effect<void>
+
+export const publish = (source: string) =>
+  FFmpeg.run(
+    Command.make({
+      inputs: [Input.fromFile(source)],
+      outputs: [
+        Output.toStream((bytes) => upload("talk.ogg", bytes), { vn: true, "c:a": "libopus", f: "ogg" }),
+        Output.toStream((bytes) => upload("talk.mp3", bytes), { vn: true, "c:a": "libmp3lame", f: "mp3" })
+      ]
+    })
+  )
+```
+
+Each upload sees the end of its bytes only once FFmpeg succeeded; when the run fails, both are interrupted. One upload can still complete before the other fails, so make them safe to repeat. To hold the outputs as `Stream` values instead, for example to pass them to an API that pulls them, start the command with [`FFmpeg.start`](running.md#several-outputs) and read every output concurrently.
 
 ## Package HLS for video on demand
 

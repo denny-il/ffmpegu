@@ -6,7 +6,7 @@
 | `SpawnError` | all | `binary`, `cause` | The binary could not start (not installed, not executable) |
 | `ExitError` | all | `binary`, `exitCode` (`null` if killed by a signal), `stderr`, `cause` | Nonzero or abnormal exit |
 | `PipeError` | all | `fd`, `direction` (`input`, `output`), `cause` | Library-owned pipe I/O failed |
-| `OutputError` | `FFmpeg.run`, `FFmpeg.stream` | `reason: SinkEndedEarly { fd }` | A sink completed before EOF |
+| `OutputError` | FFmpeg runners | `reason: SinkEndedEarly { fd }` or `ReaderStoppedEarly { fd }` | A sink or function completed before EOF, or a `running.read` stream was released before its end |
 | `ProbeOutputError` | probes | `maxOutputBytes` | FFprobe output too large |
 | `ProbeDecodeError` | probes | `message`, `cause` | Invalid probe JSON or schema mismatch |
 
@@ -42,7 +42,7 @@ Reasons are tagged classes, so never compare `error.reason === "ReservedPath"`.
 
 ## Semantics
 
-- Errors from your input streams, sinks, and progress callbacks pass through unchanged, never wrapped in `PipeError`. Interruption stays interruption, and defects stay defects.
+- Errors from your input streams, sinks, function outputs, and progress callbacks pass through unchanged, never wrapped in `PipeError`. Interruption stays interruption, and defects stay defects.
 - `ExitError.stderr` is a bounded tail and usually holds FFmpeg's actual complaint, such as an unknown encoder, a missing file, or an invalid filter argument. Read it before guessing.
 - `ExitError` messages name only the executable's file name plus the stderr tail. `SpawnError` messages contain the configured binary path.
 - Platform causes on `ExitError` and `SpawnError`, and `RunResult.args`, can contain full argv, including credentials in URLs. Don't log them wholesale.
@@ -57,7 +57,10 @@ Reasons are tagged classes, so never compare `error.reason === "ReservedPath"`.
 | `ExitError`, stderr "Output file does not contain any stream" | Every stream was disabled or left unmapped, for example `noAudio()` on an audio-only input |
 | `ExitError`, "muxer does not support non seekable output" | A pipe output needs a streamable muxer; see [streaming.md](streaming.md#pipes-and-sinks) |
 | `ExitError`, "Invalid data found when processing input" on a stream input | A missing `f` for a raw or ambiguous pipe input, or an MP4 with a trailing `moov` |
-| `OutputError` / `SinkEndedEarly` | The sink stopped early (for example `Sink.take`); consume everything |
-| `CommandError` `ReservedOption` | `-i`, `-progress`, or `-stdin` was set in options; use `inputs` or `onProgress` |
-| Type error on `FFmpeg.run` or `FFmpeg.stream` | Wrong number of `Output.toStream` outputs for that runner |
-| Run never finishes | A stalled input stream, a consumer not pulling, or a hanging `onProgress`; add `Effect.timeout` |
+| `OutputError` / `SinkEndedEarly` | The sink or function stopped early (for example `Sink.take`); consume everything |
+| `OutputError` / `ReaderStoppedEarly` | A `running.read` stream was cut short (`Stream.take`, a failing consumer); read to the end, or use `FFmpeg.stream` |
+| `CommandError` `StreamOutput` | `FFmpeg.run` got a caller-read `Output.toStream(...options)` output, `FFmpeg.stream` an output that is not the command's only one, or `running.read` a second read or another command's output |
+| `CommandError` `ReservedOption` | `-i`, `-progress`, or `-stdin` was set in options; use `inputs`, `onProgress`, or `running.progress` |
+| Type error on `FFmpeg.stream` or `running.read` | The output passed is not an `Output.toStream(...options)` output |
+| Defect with an `ExitError` when a scope closes | `FFmpeg.start` was used without awaiting `running.result` or reading its outputs to the end |
+| Run never finishes | A stalled input stream, a consumer not pulling, a hanging `onProgress`, or with `FFmpeg.start` an output nobody reads (or outputs read one after the other); add `Effect.timeout` |

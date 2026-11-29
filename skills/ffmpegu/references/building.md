@@ -9,7 +9,7 @@ Use named exports: `import { Command, Input, Output, Options, Filter, Time } fro
 ## Commands
 
 ```ts
-Command.make({ global?: Arg, inputs?: Input[], outputs?: Output[] }): Command<E, R, S>
+Command.make({ global?: Arg, inputs?: Input[], outputs?: Output[] }): Command<E, R>
 Command.make()                                      // empty; add parts with the methods below
 command.withGlobal(options: Arg)                    // appends to existing global options
 command.withInput(input) / command.withOutput(output)
@@ -19,12 +19,11 @@ command.compile(): Result<CompiledCommand<E, R>, CommandError>
 command.toArgs(): Result<ReadonlyArray<string>, CommandError>
 ```
 
-Rendering: `[global] ([input options] -i <input>)... ([output options] <output>)...`. `toArgs` omits the flags the runner prepends (`-nostdin`, plus `-progress pipe:3 -nostats` with `onProgress`). Stream inputs and outputs render as `pipe:<fd>`, with descriptors from 4.
+Rendering: `[global] ([input options] -i <input>)... ([output options] <output>)...`. `toArgs` omits the flags the runner prepends (`-nostdin`, plus `-progress pipe:3 -nostats` with `onProgress` and with `FFmpeg.start` unless `{ progress: false }`). Stream inputs and outputs render as `pipe:<fd>`, with descriptors from 4.
 
 Type parameters:
 
-- `E` and `R`: unions of the error and requirement types of all input streams and output sinks.
-- `S`: number of `Output.toStream` outputs, `0`, `1`, or `2` (two or more). `FFmpeg.run` requires `0` and `FFmpeg.stream` requires `1`. `S = any` (from a `Command<E, R>` annotation, `new Output(...)`, or an array of unknown length that may hold a stream output) defers the check to runtime: a runner given a command with the wrong count fails with `CommandError` (`StreamOutput`). An output chosen by a ternary has `S = 0 | 1` and fits neither runner, so branch on the whole command instead.
+- `E` and `R`: unions of the error and requirement types of all input streams, output sinks, and function outputs. `Command<E, R>` and `Output<E, R>` have no other type parameters.
 
 Failures are `CommandError` with a tagged `reason`. `compile()` and `toArgs()` report all of them except `StreamOutput`, which only the runners raise:
 
@@ -35,7 +34,7 @@ Failures are `CommandError` with a tagged `reason`. `compile()` and `toArgs()` r
 | `ReservedPath` | A path or option value is `pipe:…`, `fd:…`, `/dev/std*`, `/dev/fd/*`, or `/proc/*/fd/*`, or an input or output path is `-`. |
 | `ReservedOption` | Options set `-i`, `-progress`, or `-stdin`, including forms such as `-progress:v`. |
 | `InvalidArgument` | Invalid duration, track index outside 0..2147483647, output path starting with `-` (write `./-x.mp4`), or a builder that threw. |
-| `StreamOutput` | From `FFmpeg.run` or `FFmpeg.stream`: wrong runner for the stream-output count, when the types could not tell. |
+| `StreamOutput` | From the runners: `FFmpeg.run` got a caller-read `Output.toStream(...options)` output, `FFmpeg.stream` got an output that is not the command's only one, or `running.read` got an output read already or not of its command. |
 
 A standalone token spelled exactly like a reserved option is rejected even as another option's value; embedded text such as `title=-i` is fine.
 
@@ -44,16 +43,18 @@ A standalone token spelled exactly like a reserved option is rejected even as an
 ```ts
 Input.fromFile(pathOrUrl: string, ...options: (Arg | undefined)[]): Input<never, never>
 Input.fromStream(stream: Stream<Uint8Array, E, R>, ...options: (Arg | undefined)[]): Input<E, R>
-Output.toFile(path: string, ...options: (Arg | undefined)[]): Output<never, never, 0>
-Output.toSink(sink: Sink<void, Uint8Array, never, E, R>, ...options: (Arg | undefined)[]): Output<E, R, 0>
-Output.toStream(...options: (Arg | undefined)[]): Output<never, never, 1>
+Output.toFile(path: string, ...options: (Arg | undefined)[]): Output<never, never>
+Output.toSink(sink: Sink<void, Uint8Array, never, E, R>, ...options: (Arg | undefined)[]): Output<E, R>
+Output.toStream(consume: (stream: Stream<Uint8Array>) => Effect<unknown, E, R>, ...options: (Arg | undefined)[]): Output<E, R>
+Output.toStream(...options: (Arg | undefined)[]): ReadableOutput  // read with FFmpeg.stream or running.read
 ```
 
 - `Arg` (`Options.Arg`) is any [option form](#option-bundles): a bundle, a record, a tuple, or a verbatim string. Pass them directly, as in `Output.toFile("out.mp4", Options.videoCodec("libx264"), { crf: 23 })`; no `Options.make` wrapper is needed, and `undefined` entries are skipped, so an optional bundle can be passed as it is. `global` and `withGlobal` take one form, so wrap several in `Options.make`.
 - An input's `options` are input options, placed before its `-i`. Put `Options.startTime(t)` there for a fast seek.
 - `fromFile` passes the string to FFmpeg unchanged: paths, URLs, image sequences (`frames/%04d.png`), and `lavfi` sources (`Input.fromFile("testsrc2=size=640x360:duration=2", Options.format("lavfi"))`).
 - Stream inputs are written in the batches the stream emits, without copying. The feeder holds at most three batches ahead of the pipe (OS pipe buffers can absorb more), and the source must not mutate or reuse an emitted buffer until the run settles. A failing stream closes its pipe and fails the run with the stream's own error.
-- Sinks must consume through EOF, or the run fails with `OutputError` (reason `SinkEndedEarly`). Map sinks with other results to `void` with `Sink.map(sink, () => undefined)`.
+- Sinks and functions must consume through EOF, or the run fails with `OutputError` (reason `SinkEndedEarly`). Map sinks with other results to `void` with `Sink.map(sink, () => undefined)`. A function's result is ignored. Both see the end of their output only after FFmpeg exited with code 0, and are interrupted otherwise.
+- A `ReadableOutput` value is the key its bytes are read by: `FFmpeg.stream(command, output)` or `running.read(output)`. A file, sink, or function output there is a compile error.
 - Pipes are not seekable. See [streaming.md](streaming.md#pipes-and-sinks) for pipe format requirements.
 
 ## Stream references

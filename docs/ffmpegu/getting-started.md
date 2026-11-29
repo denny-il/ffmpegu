@@ -100,7 +100,7 @@ program.pipe(Effect.provide(MediaLive), NodeRuntime.runMain)
 
 ## Next steps
 
-- [Commands](command.md): structure, stream references, and compile-time checks.
-- [Inputs and outputs](inputs-outputs.md): files, Effect streams, and sinks.
-- [Running FFmpeg](running.md): progress, streaming output, cancellation.
+- [Commands](command.md): structure, stream references, and validation.
+- [Inputs and outputs](inputs-outputs.md): files, Effect streams, sinks, and function outputs.
+- [Running FFmpeg](running.md): progress, reading one or several outputs as streams, cancellation.
 - [Recipes](recipes.md): complete programs for common tasks.

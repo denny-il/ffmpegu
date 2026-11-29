@@ -1,6 +1,6 @@
 # Recipes
 
-Each recipe shows a command and the argv that `command.toArgs()` returns for it. Run it with `FFmpeg.run(command)`, or with `FFmpeg.stream(command)` when it has an `Output.toStream`, and provide `FFmpeg` (and `FFprobe` where used). Imports: `import { Command, FFmpeg, FFprobe, Filter, Input, Options, Output } from "ffmpegu"`, plus `Duration`, `Effect`, `FileSystem`, `Schema`, and `Stream` from `effect`.
+Each recipe shows a command and the argv that `command.toArgs()` returns for it. Run it with `FFmpeg.run(command)`, or with `FFmpeg.stream(command, output)` when it has a caller-read `Output.toStream(...options)` output, and provide `FFmpeg` (and `FFprobe` where used). Imports: `import { Command, FFmpeg, FFprobe, Filter, Input, Options, Output } from "ffmpegu"`, plus `Duration`, `Effect`, `FileSystem`, `Schema`, and `Stream` from `effect`.
 
 ## Transcode for the web
 
@@ -148,15 +148,10 @@ const transcode = (source: string, target: string) =>
 
 ```ts
 // Stream<Uint8Array> in, Stream<Uint8Array> out. Errors and requirements of `upload` are preserved.
-const toMp3 = <E, R>(upload: Stream.Stream<Uint8Array, E, R>) =>
-  FFmpeg.stream(
-    Command.make({
-      inputs: [Input.fromStream(upload)],
-      outputs: [
-        Output.toStream(Options.noVideo(), Options.audioCodec("libmp3lame"), Options.format("mp3"))
-      ]
-    })
-  )
+const toMp3 = <E, R>(upload: Stream.Stream<Uint8Array, E, R>) => {
+  const mp3 = Output.toStream(Options.noVideo(), Options.audioCodec("libmp3lame"), Options.format("mp3"))
+  return FFmpeg.stream(Command.make({ inputs: [Input.fromStream(upload)], outputs: [mp3] }), mp3)
+}
 // -i pipe:4 -vn -c:a libmp3lame -f mp3 pipe:5
 ```
 
@@ -179,6 +174,22 @@ const program = Effect.gen(function* () {
     })
   )
 }) // needs FFmpeg and FileSystem
+```
+
+## Several formats in one pass
+
+```ts
+// upload: (key: string, bytes: Stream.Stream<Uint8Array>) => Effect.Effect<void>
+const both = Command.make({
+  inputs: [Input.fromFile("talk.wav")],
+  outputs: [
+    Output.toStream((bytes) => upload("talk.ogg", bytes), Options.format("ogg")),
+    Output.toStream((bytes) => upload("talk.mp3", bytes), Options.format("mp3"))
+  ]
+})
+// -i talk.wav -f ogg pipe:4 -f mp3 pipe:5
+// Run with FFmpeg.run(both). To get the outputs as streams instead, use
+// Output.toStream(...options) and FFmpeg.start; see running.md#several-outputs.
 ```
 
 ## Generate test media

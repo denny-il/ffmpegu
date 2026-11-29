@@ -14,7 +14,7 @@ Effect-native FFmpeg and FFprobe for Node.js and Bun. Describe commands with typ
 
 - **Commands are values.** Inputs, outputs, options, and filter graphs are immutable. `compile()` validates a command and renders its argv without spawning anything.
 - **Typed stream references.** Map `input.video` or `input.audio.track(1)` instead of hand-counting `1:a:1`; indices are resolved when the command compiles.
-- **Effect streams in and out.** Feed FFmpeg from a `Stream<Uint8Array>`, write into a `Sink`, or read an output as a `Stream`. Their error and service types flow through to `FFmpeg.run`.
+- **Effect streams in and out.** Feed FFmpeg from a `Stream<Uint8Array>`, write into a `Sink`, hand an output to a function, or read any number of outputs as `Stream`s. Their error and service types flow through to the runners.
 - **Resource-safe execution.** Every run owns a scope. Failures, timeouts, and interruption stop the process (SIGTERM, then SIGKILL) and release every pipe.
 - **Typed failures.** Spawn failures, nonzero exits, invalid commands, and malformed probe output are tagged errors.
 - **Validated probes.** `FFprobe.probe` decodes FFprobe's JSON with Effect Schema; `FFprobe.probeWith` takes your own selection and schema.
@@ -85,13 +85,44 @@ import { Stream } from "effect"
 import { Command, FFmpeg, Input, Output } from "ffmpegu"
 
 // Convert any audio Stream to Opus without touching disk.
-const toOpus = <E, R>(upload: Stream.Stream<Uint8Array, E, R>) =>
-  FFmpeg.stream(
-    Command.make({
-      inputs: [Input.fromStream(upload)],
-      outputs: [Output.toStream({ "c:a": "libopus", f: "ogg" })]
-    })
+const toOpus = <E, R>(upload: Stream.Stream<Uint8Array, E, R>) => {
+  const opus = Output.toStream({ "c:a": "libopus", f: "ogg" })
+  return FFmpeg.stream(
+    Command.make({ inputs: [Input.fromStream(upload)], outputs: [opus] }),
+    opus
   )
+}
+```
+
+### Several outputs of one process
+
+```ts
+import { Effect, type Stream } from "effect"
+import { Command, FFmpeg, type FFmpegError, Input, Output } from "ffmpegu"
+
+declare const upload: (
+  name: string,
+  bytes: Stream.Stream<Uint8Array, FFmpegError>
+) => Effect.Effect<void>
+
+const ogg = Output.toStream({ f: "ogg" })
+const mp3 = Output.toStream({ f: "mp3" })
+const command = Command.make({
+  inputs: [Input.fromFile("talk.wav")],
+  outputs: [ogg, mp3, Output.toFile("copy.mp4")]
+})
+
+// Read every output, concurrently: an output nobody reads stalls FFmpeg.
+const result = Effect.scoped(
+  Effect.gen(function* () {
+    const running = yield* FFmpeg.start(command)
+    const [, , result] = yield* Effect.all(
+      [upload("a.ogg", running.read(ogg)), upload("a.mp3", running.read(mp3)), running.result],
+      { concurrency: "unbounded" }
+    )
+    return result
+  })
+)
 ```
 
 ### Probing a selection
@@ -117,7 +148,7 @@ FFmpeg.run(command).pipe(
 
 ## Behavior
 
-- `FFmpeg.run` succeeds only after FFmpeg exits with code 0 and every output sink has finished.
+- `FFmpeg.run` succeeds only after FFmpeg exits with code 0 and every output sink and function has finished. Sinks, functions, and readers never see the end of an output from a failed run.
 - Interruption, including `Effect.timeout`, terminates the process and releases resources. There is no `AbortSignal` and no hidden runtime.
 - File paths are passed to FFmpeg, keeping seeking and protocol support. Stream inputs and outputs use dedicated pipes and need pipe-friendly formats.
 - Commands can be executed repeatedly; stream resources are acquired afresh each time. Outputs are not atomic, and nothing is retried automatically.
