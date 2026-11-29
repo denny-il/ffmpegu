@@ -14,12 +14,13 @@ import {
   ReservedOption,
   ReservedPath
 } from "../errors.ts"
-import { FFmpeguOptions } from "../options/core.ts"
-import type { FFmpeguInput } from "./input.ts"
+import { type Arg, fromArgs, Options } from "../options/core.ts"
+import type { Input } from "./input.ts"
 import {
-  type FFmpeguOutput,
+  type Output,
+  type ReadableOutput,
   STREAM_DESTINATION,
-  StreamOutputs
+  type StreamConsumer
 } from "./output.ts"
 import {
   CommandReferences,
@@ -38,34 +39,41 @@ export interface CompiledInputStream<E, R> {
   readonly source: Stream.Stream<Uint8Array, E, R>
 }
 
+/** A sink or function output. */
 export interface CompiledOutputStream<E, R> {
   readonly fd: number
-  readonly sink: Sink.Sink<void, Uint8Array, never, E, R>
+  readonly sink: Sink.Sink<void, Uint8Array, never, E, R> | StreamConsumer<E, R>
+}
+
+/** An `Output.toStream(...options)` output, read by the caller. */
+export interface CompiledReadOutput {
+  readonly fd: number
+  /** The output value, which `running.read` looks the descriptor up by. */
+  readonly output: ReadableOutput
 }
 
 /**
- * Deterministic execution plan of a command. `args` reference stream inputs,
- * sink outputs and stream outputs as `pipe:<fd>`; the runner owns those
- * descriptors.
+ * Deterministic execution plan of a command. `args` reference stream inputs
+ * and piped outputs as `pipe:<fd>`; the runner owns those descriptors.
  */
 export interface CompiledCommand<E, R> {
   readonly args: ReadonlyArray<string>
   readonly inputStreams: ReadonlyArray<CompiledInputStream<E, R>>
-  /** Sink outputs. */
+  /** Sink and function outputs. */
   readonly outputStreams: ReadonlyArray<CompiledOutputStream<E, R>>
-  /** Descriptors of `Output.toStream` outputs, in output order. */
-  readonly streamOutputFds: ReadonlyArray<number>
+  /** Outputs read by the caller, in output order. */
+  readonly readOutputs: ReadonlyArray<CompiledReadOutput>
 }
 
-type ValidInput = FFmpeguInput<unknown, unknown>
-type ValidOutput = FFmpeguOutput<unknown, unknown, any>
+type ValidInput = Input<unknown, unknown>
+type ValidOutput = Output<unknown, unknown>
 
-// Constraints of `make` that do not mention `E`/`R`: `new FFmpeguInput(path)`
+// Constraints of `make` that do not mention `E`/`R`: `new Input(path)`
 // has no argument to infer them from and would otherwise adopt them from its
-// contextual type, i.e. `any` from `FFmpeguInput<any, any>`. `ValidElements`
+// contextual type, i.e. `any` from `Input<any, any>`. `ValidElements`
 // checks sources and destinations once the arrays are inferred.
-type AnyInput = Omit<ValidInput, "source"> & { readonly source: unknown }
-type AnyOutput = Omit<ValidOutput, "destination"> & {
+type InputLike = Omit<ValidInput, "source"> & { readonly source: unknown }
+type OutputLike = Omit<ValidOutput, "destination"> & {
   readonly destination: unknown
 }
 type ValidElements<I, O> = ([I] extends [ReadonlyArray<ValidInput>]
@@ -75,58 +83,15 @@ type ValidElements<I, O> = ([I] extends [ReadonlyArray<ValidInput>]
     ? unknown
     : { readonly outputs?: ReadonlyArray<ValidOutput> | undefined })
 
-type InputError<I> = I extends FFmpeguInput<infer E, infer _R> ? E : never
-type InputContext<I> = I extends FFmpeguInput<infer _E, infer R> ? R : never
-type OutputError<O> = O extends FFmpeguOutput<infer E, infer _R> ? E : never
-type OutputContext<O> = O extends FFmpeguOutput<infer _E, infer R> ? R : never
-type OutputStreams<O> =
-  O extends FFmpeguOutput<infer _E, infer _R, infer S> ? S : never
-
-/**
- * Number of `Output.toStream` outputs of a command: `0`, `1`, or `2` for two
- * or more. `any` means unknown and is not checked at compile time.
- */
-type StreamOutputCount = 0 | 1 | 2
-
-// `0 extends 1 & X` holds only when `X` is `any`: an unknown count stays
-// unknown. Otherwise distributes, so a possible stream output (`0 | 1`) keeps
-// both outcomes and neither runner accepts the command.
-type AddStreamOutputs<S, O> = 0 extends 1 & (S | O)
-  ? any
-  : S extends unknown
-    ? O extends 0
-      ? S
-      : S extends 0
-        ? 1
-        : 2
-    : never
-
-/**
- * Counts tuples element by element into the accumulator `S`. Arrays of unknown
- * length add nothing only when none of their elements can be a stream output.
- * Tail-recursive so that long output tuples stay within the instantiation
- * depth limit.
- */
-type CountStreamOutputs<
-  O extends ReadonlyArray<AnyOutput>,
-  S extends StreamOutputCount = 0
-> = O extends readonly [
-  infer Head,
-  ...infer Tail extends ReadonlyArray<AnyOutput>
-]
-  ? CountStreamOutputs<Tail, AddStreamOutputs<S, OutputStreams<Head>>>
-  : O extends readonly []
-    ? S
-    : 0 extends 1 & OutputStreams<O[number]>
-      ? any
-      : [OutputStreams<O[number]>] extends [0]
-        ? S
-        : any
-
-export interface FFmpeguCommandOptions<E, R> {
-  readonly global?: FFmpeguOptions | undefined
-  readonly inputs?: ReadonlyArray<FFmpeguInput<E, R>> | undefined
-  readonly outputs?: ReadonlyArray<FFmpeguOutput<E, R>> | undefined
+type InputError<I> = I extends Input<infer E, infer _R> ? E : never
+type InputContext<I> = I extends Input<infer _E, infer R> ? R : never
+type OutputError<O> = O extends Output<infer E, infer _R> ? E : never
+type OutputContext<O> = O extends Output<infer _E, infer R> ? R : never
+export interface CommandOptions<E, R> {
+  /** Global options: a bundle or any single option form. */
+  readonly global?: Arg | undefined
+  readonly inputs?: ReadonlyArray<Input<E, R>> | undefined
+  readonly outputs?: ReadonlyArray<Output<E, R>> | undefined
 }
 
 /**
@@ -134,29 +99,20 @@ export interface FFmpeguCommandOptions<E, R> {
  * `[global options] ([input options] -i input)* ([output options] output)*`.
  *
  * `E` and `R` are the unions of the error and requirement types of all stream
- * inputs and sink outputs. `S` counts `Output.toStream` outputs so that `run`
- * accepts only `0` and `stream` only `1`. It defaults to `any` (unknown), which
- * leaves the check to runtime, e.g. for commands typed as `FFmpeguCommand<E, R>`.
+ * inputs and of all sink and function outputs.
  *
  * Pipeable: `withGlobal`, `withInput` and `withOutput` are also available as
  * data-first or data-last statics, e.g.
  * `command.pipe(Command.withOutput(output))`.
  */
-export class FFmpeguCommand<
-  E = never,
-  R = never,
-  S extends StreamOutputCount = any
->
-  extends Pipeable.Class
-{
-  declare readonly [StreamOutputs]: S
-  readonly global: FFmpeguOptions | undefined
-  readonly inputs: ReadonlyArray<FFmpeguInput<E, R>>
-  readonly outputs: ReadonlyArray<FFmpeguOutput<E, R>>
+export class Command<E = never, R = never> extends Pipeable.Class {
+  readonly global: Options | undefined
+  readonly inputs: ReadonlyArray<Input<E, R>>
+  readonly outputs: ReadonlyArray<Output<E, R>>
 
-  constructor(options: FFmpeguCommandOptions<E, R> = {}) {
+  constructor(options: CommandOptions<E, R> = {}) {
     super()
-    this.global = options.global
+    this.global = fromArgs([options.global])
     this.inputs = [...(options.inputs ?? [])]
     this.outputs = [...(options.outputs ?? [])]
   }
@@ -166,111 +122,75 @@ export class FFmpeguCommand<
    * outputs, including heterogeneous arrays.
    */
   static make<
-    const I extends ReadonlyArray<AnyInput> = readonly [],
-    const O extends ReadonlyArray<AnyOutput> = readonly []
+    const I extends ReadonlyArray<InputLike> = readonly [],
+    const O extends ReadonlyArray<OutputLike> = readonly []
   >(
-    options: {
-      readonly global?: FFmpeguOptions | undefined
+    options?: {
+      readonly global?: Arg | undefined
       readonly inputs?: I | undefined
       readonly outputs?: O | undefined
     } & ValidElements<I, O>
-  ): FFmpeguCommand<
+  ): Command<
     InputError<I[number]> | OutputError<O[number]>,
-    InputContext<I[number]> | OutputContext<O[number]>,
-    CountStreamOutputs<O>
+    InputContext<I[number]> | OutputContext<O[number]>
   > {
-    return new FFmpeguCommand(options as FFmpeguCommandOptions<any, any>)
+    // `ValidElements` has checked the inferred elements; see `InputLike`.
+    return new Command(options as CommandOptions<any, any>)
   }
 
-  /** Alias of {@link FFmpeguCommand.make}. */
-  static create = FFmpeguCommand.make
-
-  /** Compiled argv of a command without runtime-owned flags. */
-  static toArgs(
-    command: FFmpeguCommand<any, any>
-  ): Result.Result<ReadonlyArray<string>, CommandError> {
-    return Result.map(command.compile(), (compiled) => compiled.args)
-  }
-
-  /** Data-first or data-last {@link FFmpeguCommand.prototype.withGlobal}. */
+  /** Data-first or data-last {@link Command.prototype.withGlobal}. */
   static withGlobal: {
-    (
-      options: FFmpeguOptions
-    ): <E, R, S extends StreamOutputCount = any>(
-      self: FFmpeguCommand<E, R, S>
-    ) => FFmpeguCommand<E, R, S>
-    <E, R, S extends StreamOutputCount = any>(
-      self: FFmpeguCommand<E, R, S>,
-      options: FFmpeguOptions
-    ): FFmpeguCommand<E, R, S>
-  } = dual(
-    2,
-    <E, R, S extends StreamOutputCount>(
-      self: FFmpeguCommand<E, R, S>,
-      options: FFmpeguOptions
-    ) => self.withGlobal(options)
+    (options: Arg): <E, R>(self: Command<E, R>) => Command<E, R>
+    <E, R>(self: Command<E, R>, options: Arg): Command<E, R>
+  } = dual(2, <E, R>(self: Command<E, R>, options: Arg) =>
+    self.withGlobal(options)
   )
 
-  /** Data-first or data-last {@link FFmpeguCommand.prototype.withInput}. */
+  /** Data-first or data-last {@link Command.prototype.withInput}. */
   static withInput: {
     <E2, R2>(
-      input: FFmpeguInput<E2, R2>
-    ): <E, R, S extends StreamOutputCount = any>(
-      self: FFmpeguCommand<E, R, S>
-    ) => FFmpeguCommand<E | E2, R | R2, S>
-    <E, R, E2, R2, S extends StreamOutputCount = any>(
-      self: FFmpeguCommand<E, R, S>,
-      input: FFmpeguInput<E2, R2>
-    ): FFmpeguCommand<E | E2, R | R2, S>
-  } = dual(
-    2,
-    <E, R, E2, R2, S extends StreamOutputCount>(
-      self: FFmpeguCommand<E, R, S>,
-      input: FFmpeguInput<E2, R2>
-    ) => self.withInput(input)
+      input: Input<E2, R2>
+    ): <E, R>(self: Command<E, R>) => Command<E | E2, R | R2>
+    <E, R, E2, R2>(
+      self: Command<E, R>,
+      input: Input<E2, R2>
+    ): Command<E | E2, R | R2>
+  } = dual(2, <E, R, E2, R2>(self: Command<E, R>, input: Input<E2, R2>) =>
+    self.withInput(input)
   )
 
-  /** Data-first or data-last {@link FFmpeguCommand.prototype.withOutput}. */
+  /** Data-first or data-last {@link Command.prototype.withOutput}. */
   static withOutput: {
-    <E2, R2, S2 extends 0 | 1 = any>(
-      output: FFmpeguOutput<E2, R2, S2>
-    ): <E, R, S extends StreamOutputCount = any>(
-      self: FFmpeguCommand<E, R, S>
-    ) => FFmpeguCommand<E | E2, R | R2, AddStreamOutputs<S, S2>>
-    <E, R, E2, R2, S extends StreamOutputCount = any, S2 extends 0 | 1 = any>(
-      self: FFmpeguCommand<E, R, S>,
-      output: FFmpeguOutput<E2, R2, S2>
-    ): FFmpeguCommand<E | E2, R | R2, AddStreamOutputs<S, S2>>
-  } = dual(
-    2,
-    <E, R, E2, R2, S extends StreamOutputCount, S2 extends 0 | 1>(
-      self: FFmpeguCommand<E, R, S>,
-      output: FFmpeguOutput<E2, R2, S2>
-    ) => self.withOutput(output)
+    <E2, R2>(
+      output: Output<E2, R2>
+    ): <E, R>(self: Command<E, R>) => Command<E | E2, R | R2>
+    <E, R, E2, R2>(
+      self: Command<E, R>,
+      output: Output<E2, R2>
+    ): Command<E | E2, R | R2>
+  } = dual(2, <E, R, E2, R2>(self: Command<E, R>, output: Output<E2, R2>) =>
+    self.withOutput(output)
   )
 
-  withGlobal(options: FFmpeguOptions): FFmpeguCommand<E, R, S> {
-    return new FFmpeguCommand<E, R, S>({
+  /** Append global options to those the command already has. */
+  withGlobal(options: Arg): Command<E, R> {
+    return new Command<E, R>({
       inputs: this.inputs,
       outputs: this.outputs,
-      global: this.global ? FFmpeguOptions.merge(this.global, options) : options
+      global: this.global ? new Options([this.global, options]) : options
     })
   }
 
-  withInput<E2, R2>(
-    input: FFmpeguInput<E2, R2>
-  ): FFmpeguCommand<E | E2, R | R2, S> {
-    return new FFmpeguCommand<E | E2, R | R2, S>({
+  withInput<E2, R2>(input: Input<E2, R2>): Command<E | E2, R | R2> {
+    return new Command<E | E2, R | R2>({
       global: this.global,
       inputs: [...this.inputs, input],
       outputs: this.outputs
     })
   }
 
-  withOutput<E2, R2, S2 extends 0 | 1 = any>(
-    output: FFmpeguOutput<E2, R2, S2>
-  ): FFmpeguCommand<E | E2, R | R2, AddStreamOutputs<S, S2>> {
-    return new FFmpeguCommand<E | E2, R | R2, AddStreamOutputs<S, S2>>({
+  withOutput<E2, R2>(output: Output<E2, R2>): Command<E | E2, R | R2> {
+    return new Command<E | E2, R | R2>({
       global: this.global,
       inputs: this.inputs,
       outputs: [...this.outputs, output]
@@ -316,7 +236,7 @@ export class FFmpeguCommand<
     const args: string[] = []
     const inputStreams: Array<CompiledInputStream<E, R>> = []
     const outputStreams: Array<CompiledOutputStream<E, R>> = []
-    const streamOutputFds: Array<number> = []
+    const readOutputs: Array<CompiledReadOutput> = []
     let fd = FIRST_STREAM_FD
 
     try {
@@ -352,7 +272,7 @@ export class FFmpeguCommand<
           if (error) return Result.fail(error)
           args.push(output.destination)
         } else if (output.destination === STREAM_DESTINATION) {
-          streamOutputFds.push(fd)
+          readOutputs.push({ fd, output: output as ReadableOutput })
           args.push(`pipe:${fd++}`)
         } else {
           outputStreams.push({ fd, sink: output.destination })
@@ -385,8 +305,13 @@ export class FFmpeguCommand<
       args,
       inputStreams,
       outputStreams,
-      streamOutputFds
+      readOutputs
     })
+  }
+
+  /** Compiled argv of the command without runner-owned flags. */
+  toArgs(): Result.Result<ReadonlyArray<string>, CommandError> {
+    return Result.map(this.compile(), (compiled) => compiled.args)
   }
 }
 
@@ -423,7 +348,7 @@ const reservedPath = (location: CommandLocation, what: string, path: string) =>
  */
 const ENGINE_OPTIONS: ReadonlyMap<string, string> = new Map([
   ["-i", "Declare inputs with Input.fromFile or Input.fromStream."],
-  ["-progress", "Pass onProgress to run instead."],
+  ["-progress", "Use onProgress or the progress of FFmpeg.start instead."],
   ["-stdin", "The runner never provides stdin."]
 ])
 
@@ -438,7 +363,7 @@ const optionName = (token: string) => {
 
 function pushOptions(
   args: string[],
-  options: FFmpeguOptions,
+  options: Options,
   refs: CommandReferences,
   location: CommandLocation
 ): CommandError | undefined {
