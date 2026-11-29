@@ -46,7 +46,7 @@ const bytes = samples.pipe(Stream.runFold(() => 0, (total, chunk) => total + chu
 - FFmpeg starts when the stream is first pulled, and again for every consumption.
 - The consumer sets the pace. A consumer that stops pulling fills the pipe, which blocks FFmpeg and, through it, the input feeders.
 - The stream ends after the output reached EOF and FFmpeg exited successfully. Failures surface after the chunks already emitted, as `FFmpeg.run` would report them.
-- Ending consumption early (`Stream.take`, interruption, closing the scope) terminates FFmpeg and releases the inputs, without an error.
+- Ending consumption early (`Stream.take`, interruption, closing the scope) terminates FFmpeg and releases the inputs. Stopping is not an error in itself; a failure of the run or of its cleanup still surfaces.
 - Before spawning, the stream fails with `CommandError` reason `StreamOutput` if `output` is not an `Output.toStream(...options)` output of the command, or if the command has other such outputs. Read several with `FFmpeg.start`.
 
 ## Several outputs
