@@ -4,13 +4,16 @@ export {
   type CommandOptions,
   type CompiledCommand,
   type CompiledInputStream,
-  type CompiledOutputStream
+  type CompiledOutputStream,
+  type CompiledReadOutput
 } from "./core/command.ts"
 export {
   FFmpeg,
   type FFmpegConfig,
   type FFmpegService,
-  type RunOptions
+  type RunOptions,
+  type Running,
+  type StartOptions
 } from "./core/ffmpeg.ts"
 export {
   type AnyInput,
@@ -20,7 +23,12 @@ export {
   StreamTrackReference,
   type StreamType
 } from "./core/input.ts"
-export { Output, type OutputDestination } from "./core/output.ts"
+export {
+  Output,
+  type OutputDestination,
+  type ReadableOutput,
+  type StreamConsumer
+} from "./core/output.ts"
 export {
   CommandError,
   type CommandErrorReason,
@@ -36,6 +44,7 @@ export {
   ProbeDecodeError,
   type ProbeError,
   ProbeOutputError,
+  ReaderStoppedEarly,
   ReservedOption,
   ReservedPath,
   SinkEndedEarly,

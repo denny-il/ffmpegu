@@ -1,9 +1,11 @@
+import type * as Effect from "effect/Effect"
 import type * as Sink from "effect/Sink"
+import type * as Stream from "effect/Stream"
 import { type Arg, fromArgs, type Options } from "../options/core.ts"
 
 /**
- * Destination of an output read as the stream returned by `FFmpeg.stream`;
- * see
+ * Destination of an output whose bytes the caller reads, through
+ * `running.read(output)` or `FFmpeg.stream(command, output)`; see
  * {@link Output.toStream}.
  */
 export const STREAM_DESTINATION: unique symbol = Symbol.for(
@@ -11,35 +13,32 @@ export const STREAM_DESTINATION: unique symbol = Symbol.for(
 )
 
 /**
- * Key of the phantom property that carries how many `Output.toStream` outputs
- * a value has, so that `run` and `stream` reject misuse at compile time. Never
- * set at runtime.
+ * Reads an output's bytes alongside ffmpeg and the other outputs. Its result
+ * is ignored; it must read the stream to its end.
  */
-export const StreamOutputs: unique symbol = Symbol.for("ffmpegu/StreamOutputs")
+export type StreamConsumer<E, R> = (
+  stream: Stream.Stream<Uint8Array>
+) => Effect.Effect<unknown, E, R>
 
 /**
- * A file path or URL passed to ffmpeg verbatim, a sink receiving the bytes
- * ffmpeg writes to a dedicated pipe, or {@link STREAM_DESTINATION} for a
- * pipe read as a stream.
+ * A file path or URL passed to ffmpeg verbatim, a sink or a function
+ * receiving the bytes ffmpeg writes to a dedicated pipe, or
+ * {@link STREAM_DESTINATION} for a pipe the caller reads.
  */
 export type OutputDestination<E, R> =
   | string
   | Sink.Sink<void, Uint8Array, never, E, R>
+  | StreamConsumer<E, R>
   | typeof STREAM_DESTINATION
 
 /**
  * Represents an output of an ffmpeg command.
  *
- * `S` is `1` for an `Output.toStream` output and `0` otherwise. It defaults
- * to `any` (unknown) for outputs built with the constructor or typed without
- * it; commands containing such outputs are only checked at runtime.
- *
- * A sink must consume the whole output: completing early fails the run with
- * `OutputError` (`SinkEndedEarly`).
+ * A sink or function must consume the whole output: completing early fails
+ * the run with `OutputError` (`SinkEndedEarly`). Neither sees the end of its
+ * output unless ffmpeg exited with code 0; otherwise it is interrupted.
  */
-export class Output<E = never, R = never, S extends 0 | 1 = any> {
-  declare readonly [StreamOutputs]: S
-
+export class Output<E = never, R = never> {
   constructor(
     readonly destination: OutputDestination<E, R>,
     readonly options?: Options
@@ -51,7 +50,7 @@ export class Output<E = never, R = never, S extends 0 | 1 = any> {
   static toFile(
     filePath: string,
     ...options: ReadonlyArray<Arg | undefined>
-  ): Output<never, never, 0> {
+  ): Output {
     return new Output(filePath, fromArgs(options))
   }
 
@@ -61,17 +60,47 @@ export class Output<E = never, R = never, S extends 0 | 1 = any> {
   static toSink<E, R>(
     sink: Sink.Sink<void, Uint8Array, never, E, R>,
     ...options: ReadonlyArray<Arg | undefined>
-  ): Output<E, R, 0> {
+  ): Output<E, R> {
     return new Output(sink, fromArgs(options))
   }
 
   /**
-   * Create an output read as the stream returned by `FFmpeg.stream(command)`, which
-   * requires exactly one such output. `FFmpeg.run` rejects commands containing one.
+   * With a function: create an output read by that function, which runs
+   * alongside ffmpeg and must read its stream to the end. Its errors and
+   * requirements become the command's; its result is ignored.
+   *
+   * Without one: create an output whose bytes the caller reads, by passing
+   * the returned value to `running.read` (`FFmpeg.start`) or to
+   * `FFmpeg.stream(command, output)`. `FFmpeg.run` rejects commands with such
+   * an output, since nothing would read it.
    */
-  static toStream(
+  static toStream<E, R>(
+    consume: StreamConsumer<E, R>,
     ...options: ReadonlyArray<Arg | undefined>
-  ): Output<never, never, 1> {
-    return new Output(STREAM_DESTINATION, fromArgs(options))
+  ): Output<E, R>
+  static toStream(...options: ReadonlyArray<Arg | undefined>): ReadableOutput
+  static toStream(
+    ...args: ReadonlyArray<StreamConsumer<unknown, unknown> | Arg | undefined>
+  ): Output<unknown, unknown> {
+    const [first, ...rest] = args
+    return typeof first === "function"
+      ? new Output(first, fromArgs(rest as ReadonlyArray<Arg | undefined>))
+      : new Output(
+          STREAM_DESTINATION,
+          fromArgs(args as ReadonlyArray<Arg | undefined>)
+        )
   }
+}
+
+/**
+ * An output created by `Output.toStream(...options)`, whose bytes the caller
+ * reads. Narrower than `Output`, so that `running.read` and `FFmpeg.stream`
+ * reject other outputs at compile time. The value is the key its bytes are
+ * read by, in every run of a command that contains it.
+ */
+// An intersection rather than an interface extending `Output`: inference of
+// `Output<E, R>` from an intersection containing `Output` finds `never`,
+// from an interface it finds nothing and falls back to `unknown`.
+export type ReadableOutput = Output & {
+  readonly destination: typeof STREAM_DESTINATION
 }

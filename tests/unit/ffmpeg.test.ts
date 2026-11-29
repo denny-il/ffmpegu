@@ -1400,10 +1400,11 @@ describe("FFmpeg tracing", () => {
     Effect.gen(function* () {
       const { ffmpeg, next } = yield* setup()
       const recorder = makeRecordingTracer()
+      const output = Output.toStream()
       const fiber = yield* Effect.forkChild(
-        Stream.runDrain(
-          ffmpeg.stream(command.withOutput(Output.toStream()))
-        ).pipe(Effect.withTracer(recorder.tracer))
+        Stream.runDrain(ffmpeg.stream(command.withOutput(output), output)).pipe(
+          Effect.withTracer(recorder.tracer)
+        )
       )
       const process = yield* next
       yield* process.exit(1)
@@ -1475,14 +1476,15 @@ describe("FFmpeg tracing", () => {
       Effect.gen(function* () {
         const { ffmpeg, next } = yield* setup({}, terminated)
         const recorder = makeRecordingTracer()
+        const output = Output.toStream()
         const command = Command.make({
           inputs: [Input.fromStream(Stream.never)],
-          outputs: [Output.toStream()]
+          outputs: [output]
         })
         const fiber = yield* Effect.forkChild(
-          Stream.runCollect(Stream.take(ffmpeg.stream(command), 1)).pipe(
-            Effect.withTracer(recorder.tracer)
-          )
+          Stream.runCollect(
+            Stream.take(ffmpeg.stream(command, output), 1)
+          ).pipe(Effect.withTracer(recorder.tracer))
         )
         const process = yield* next
         yield* process.emit(5, bytes(1), bytes(2))
@@ -1673,6 +1675,9 @@ describe("FFmpeg.stream", () => {
       )
       return { fiber, received: Ref.get(received) }
     })
+  // The output each test reads; a command's outputs are keyed by identity,
+  // and outputs can be shared between commands.
+  const output = Output.toStream()
 
   it.effect("emits the stream output and ends after a successful exit", () =>
     Effect.gen(function* () {
@@ -1686,10 +1691,10 @@ describe("FFmpeg.stream", () => {
               Ref.update(sinkReceived, (all) => [...all, ...chunk])
             )
           ),
-          Output.toStream()
+          output
         ]
       })
-      const { fiber, received } = yield* consume(ffmpeg.stream(command))
+      const { fiber, received } = yield* consume(ffmpeg.stream(command, output))
       const process = yield* next
 
       assert.deepStrictEqual(process.args, [
@@ -1726,9 +1731,9 @@ describe("FFmpeg.stream", () => {
       const { ffmpeg, next } = yield* setup()
       const command = Command.make({
         inputs: [Input.fromFile("in.mp4")],
-        outputs: [Output.toStream()]
+        outputs: [output]
       })
-      const { fiber, received } = yield* consume(ffmpeg.stream(command))
+      const { fiber, received } = yield* consume(ffmpeg.stream(command, output))
       const process = yield* next
 
       yield* process.emit(4, bytes(1), bytes(2))
@@ -1761,9 +1766,9 @@ describe("FFmpeg.stream", () => {
             )
           )
         ],
-        outputs: [Output.toStream()]
+        outputs: [output]
       })
-      const { fiber, received } = yield* consume(ffmpeg.stream(command))
+      const { fiber, received } = yield* consume(ffmpeg.stream(command, output))
       const process = yield* next
 
       yield* process.emit(5, bytes(1))
@@ -1785,9 +1790,9 @@ describe("FFmpeg.stream", () => {
       const { ffmpeg, next } = yield* setup()
       const command = Command.make({
         inputs: [Input.fromFile("in.mp4")],
-        outputs: [Output.toStream()]
+        outputs: [output]
       })
-      const { fiber } = yield* consume(ffmpeg.stream(command))
+      const { fiber } = yield* consume(ffmpeg.stream(command, output))
       const process = yield* next
 
       yield* process.failOutput(4)
@@ -1806,10 +1811,10 @@ describe("FFmpeg.stream", () => {
         const finalized = yield* Ref.make(false)
         const command = Command.make({
           inputs: [Input.fromStream(endless(finalized))],
-          outputs: [Output.toStream()]
+          outputs: [output]
         })
         const fiber = yield* Effect.forkChild(
-          Stream.runCollect(Stream.take(ffmpeg.stream(command), 1))
+          Stream.runCollect(Stream.take(ffmpeg.stream(command, output), 1))
         )
         const process = yield* next
         yield* process.emit(5, bytes(1), bytes(2))
@@ -1837,7 +1842,7 @@ describe("FFmpeg.stream", () => {
             )
           )
         ],
-        outputs: [Output.toStream()]
+        outputs: [output]
       })
 
     it.effect("by Stream.take", () =>
@@ -1845,7 +1850,9 @@ describe("FFmpeg.stream", () => {
         const { ffmpeg, next } = yield* setup()
         const started = yield* Deferred.make<void>()
         const fiber = yield* Effect.forkChild(
-          Stream.runDrain(Stream.take(ffmpeg.stream(command(started)), 1))
+          Stream.runDrain(
+            Stream.take(ffmpeg.stream(command(started), output), 1)
+          )
         )
         const process = yield* next
         yield* Deferred.await(started)
@@ -1876,10 +1883,10 @@ describe("FFmpeg.stream", () => {
             )
           )
         ],
-        outputs: [Output.toStream()]
+        outputs: [output]
       })
       const fiber = yield* Effect.forkChild(
-        ffmpeg.stream(command).pipe(
+        ffmpeg.stream(command, output).pipe(
           Stream.tap(() =>
             Deferred.succeed(held, undefined).pipe(
               Effect.andThen(Deferred.await(release))
@@ -1924,7 +1931,7 @@ describe("FFmpeg.stream", () => {
         const { ffmpeg, next } = yield* setup()
         const started = yield* Deferred.make<void>()
         const fiber = yield* Effect.forkChild(
-          Stream.runDrain(ffmpeg.stream(command(started)))
+          Stream.runDrain(ffmpeg.stream(command(started), output))
         )
         yield* next
         yield* Deferred.await(started)
@@ -1941,34 +1948,34 @@ describe("FFmpeg.stream", () => {
     )
   })
 
-  // The compile-time count is unknown for widened commands, so the runtime
-  // checks below are what rejects them.
-  it.effect("requires exactly one stream output", () =>
-    Effect.gen(function* () {
-      const { ffmpeg } = yield* setup(
-        {},
-        { spawnError: platformError("spawn") }
-      )
-      const input = Input.fromFile("in.mp4")
-      for (const outputs of [
-        [Output.toFile("out.mp4")],
-        [Output.toStream(), Output.toStream()]
-      ]) {
-        const command: Command = Command.make({
-          inputs: [input],
-          outputs
-        })
-        const error = yield* Stream.runDrain(ffmpeg.stream(command)).pipe(
-          Effect.flip
+  // Which outputs a command has is only known at run time. A spawn failure
+  // proves that each rejection happened before spawning.
+  it.effect(
+    "requires the output to be the command's only caller-read output",
+    () =>
+      Effect.gen(function* () {
+        const { ffmpeg } = yield* setup(
+          {},
+          { spawnError: platformError("spawn") }
         )
-        assert.instanceOf(error, CommandError)
-        assert.strictEqual(error.reason._tag, "StreamOutput")
-        assert.strictEqual(
-          error.reason._tag === "StreamOutput" && error.reason.count,
-          outputs.length === 1 ? 0 : 2
-        )
-      }
-    })
+        const input = Input.fromFile("in.mp4")
+        for (const [outputs, count] of [
+          [[Output.toFile("out.mp4")], 0],
+          [[Output.toStream()], 1],
+          [[output, Output.toStream()], 2]
+        ] as const) {
+          const command = Command.make({ inputs: [input], outputs })
+          const error = yield* Stream.runDrain(
+            ffmpeg.stream(command, output)
+          ).pipe(Effect.flip)
+          assert.instanceOf(error, CommandError)
+          assert.strictEqual(error.reason._tag, "StreamOutput")
+          assert.strictEqual(
+            error.reason._tag === "StreamOutput" && error.reason.count,
+            count
+          )
+        }
+      })
   )
 
   it.effect("is rejected by run", () =>
@@ -1977,9 +1984,9 @@ describe("FFmpeg.stream", () => {
         {},
         { spawnError: platformError("spawn") }
       )
-      const command: Command = Command.make({
+      const command = Command.make({
         inputs: [Input.fromFile("in.mp4")],
-        outputs: [Output.toStream()]
+        outputs: [Output.toFile("out.mp4"), output]
       })
       const error = yield* ffmpeg.run(command).pipe(Effect.flip)
       assert.instanceOf(error, CommandError)
@@ -1992,10 +1999,10 @@ describe("FFmpeg.stream", () => {
       const { layer, next } = yield* setup()
       const command = Command.make({
         inputs: [Input.fromFile("in.mp4")],
-        outputs: [Output.toStream()]
+        outputs: [output]
       })
       const { fiber, received } = yield* consume(
-        FFmpeg.stream(command).pipe(Stream.provide(layer))
+        FFmpeg.stream(command, output).pipe(Stream.provide(layer))
       )
       const process = yield* next
       yield* process.emit(4, bytes(5))

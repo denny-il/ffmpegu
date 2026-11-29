@@ -856,13 +856,16 @@ describe("multiple descriptors with asymmetric rates", () => {
 })
 
 describe("stream outputs", () => {
-  const pcmStream = <E>(source: Stream.Stream<Uint8Array, E>) =>
-    FFmpeg.stream(
+  const pcmStream = <E>(source: Stream.Stream<Uint8Array, E>) => {
+    const output = Output.toStream(opts(PCM_COPY))
+    return FFmpeg.stream(
       Command.make({
         inputs: [Input.fromStream(source, opts(PCM))],
-        outputs: [Output.toStream(opts(PCM_COPY))]
-      })
+        outputs: [output]
+      }),
+      output
     )
+  }
 
   const withPlatform = <A, E>(
     effect: Effect.Effect<

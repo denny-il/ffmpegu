@@ -101,6 +101,7 @@ describe("Command", () => {
     const sourceB = Stream.make(new Uint8Array([2]))
     const sinkA = Sink.drain
     const sinkB = Sink.forEach((chunk: Uint8Array) => Effect.log(chunk.length))
+    const read = Output.toStream(Options.format("s16le"))
 
     const command = Command.make({
       inputs: [
@@ -110,7 +111,7 @@ describe("Command", () => {
       ],
       outputs: [
         Output.toSink(sinkA, Options.format("nut")),
-        Output.toStream(Options.format("s16le")),
+        read,
         Output.toFile("/test/out.mkv"),
         Output.toSink(sinkB)
       ]
@@ -144,7 +145,8 @@ describe("Command", () => {
       { fd: 6, sink: sinkA },
       { fd: 8, sink: sinkB }
     ])
-    expect(compiled.streamOutputFds).toEqual([7])
+    expect(compiled.readOutputs).toEqual([{ fd: 7, output: read }])
+    expect(compiled.readOutputs[0]?.output).toBe(read)
   })
 
   it("should keep arbitrary argument ordering and resolve stream references", () => {

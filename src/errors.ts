@@ -75,13 +75,14 @@ export class InvalidArgument extends Schema.TaggedClass<InvalidArgument>()(
 ) {}
 
 /**
- * The command's `Output.toStream` outputs do not fit the runner: `run`
- * accepts none, `stream` exactly one.
+ * The command's caller-read outputs (`Output.toStream(...options)`) do not fit
+ * how it is run: `FFmpeg.run` accepts none, `FFmpeg.stream` only the one it
+ * reads, and `running.read` reads each output of its command once.
  */
 export class StreamOutput extends Schema.TaggedClass<StreamOutput>()(
   "StreamOutput",
   {
-    /** Number of `Output.toStream` outputs in the command. */
+    /** Number of caller-read outputs in the command. */
     count: Schema.Int,
     message: Schema.String
   }
@@ -180,7 +181,7 @@ export class PipeError extends Schema.TaggedError<PipeError>()("PipeError", {
   override readonly message: string = `Failed to ${this.direction === "input" ? "write to" : "read from"} fd ${this.fd}`
 }
 
-/** The output sink for `fd` completed before the end of the output stream. */
+/** The sink or function of the output on `fd` completed before its end. */
 export class SinkEndedEarly extends Schema.TaggedClass<SinkEndedEarly>()(
   "SinkEndedEarly",
   { fd: Schema.Number }
@@ -190,10 +191,23 @@ export class SinkEndedEarly extends Schema.TaggedClass<SinkEndedEarly>()(
   }
 }
 
-/** A caller-provided output sink completed before consuming the whole output. */
+/**
+ * The reader of the caller-read output on `fd` (`running.read`) stopped
+ * before the end of its stream.
+ */
+export class ReaderStoppedEarly extends Schema.TaggedClass<ReaderStoppedEarly>()(
+  "ReaderStoppedEarly",
+  { fd: Schema.Number }
+) {
+  get message() {
+    return `The reader of the output on fd ${this.fd} stopped before the end of the output stream`
+  }
+}
+
+/** A consumer of an output stopped before consuming the whole output. */
 export class OutputError extends Schema.TaggedError<OutputError>()(
   "OutputError",
-  { reason: SinkEndedEarly }
+  { reason: Schema.Union([SinkEndedEarly, ReaderStoppedEarly]) }
 ) {
   // See `CommandError.message`.
   override readonly message: string = this.reason.message

@@ -16,7 +16,12 @@ import {
 } from "../errors.ts"
 import { type Arg, fromArgs, Options } from "../options/core.ts"
 import type { Input } from "./input.ts"
-import { type Output, STREAM_DESTINATION, StreamOutputs } from "./output.ts"
+import {
+  type Output,
+  type ReadableOutput,
+  STREAM_DESTINATION,
+  type StreamConsumer
+} from "./output.ts"
 import {
   CommandReferences,
   ForeignReference,
@@ -34,27 +39,34 @@ export interface CompiledInputStream<E, R> {
   readonly source: Stream.Stream<Uint8Array, E, R>
 }
 
+/** A sink or function output. */
 export interface CompiledOutputStream<E, R> {
   readonly fd: number
-  readonly sink: Sink.Sink<void, Uint8Array, never, E, R>
+  readonly sink: Sink.Sink<void, Uint8Array, never, E, R> | StreamConsumer<E, R>
+}
+
+/** An `Output.toStream(...options)` output, read by the caller. */
+export interface CompiledReadOutput {
+  readonly fd: number
+  /** The output value, which `running.read` looks the descriptor up by. */
+  readonly output: ReadableOutput
 }
 
 /**
- * Deterministic execution plan of a command. `args` reference stream inputs,
- * sink outputs and stream outputs as `pipe:<fd>`; the runner owns those
- * descriptors.
+ * Deterministic execution plan of a command. `args` reference stream inputs
+ * and piped outputs as `pipe:<fd>`; the runner owns those descriptors.
  */
 export interface CompiledCommand<E, R> {
   readonly args: ReadonlyArray<string>
   readonly inputStreams: ReadonlyArray<CompiledInputStream<E, R>>
-  /** Sink outputs. */
+  /** Sink and function outputs. */
   readonly outputStreams: ReadonlyArray<CompiledOutputStream<E, R>>
-  /** Descriptors of `Output.toStream` outputs, in output order. */
-  readonly streamOutputFds: ReadonlyArray<number>
+  /** Outputs read by the caller, in output order. */
+  readonly readOutputs: ReadonlyArray<CompiledReadOutput>
 }
 
 type ValidInput = Input<unknown, unknown>
-type ValidOutput = Output<unknown, unknown, any>
+type ValidOutput = Output<unknown, unknown>
 
 // Constraints of `make` that do not mention `E`/`R`: `new Input(path)`
 // has no argument to infer them from and would otherwise adopt them from its
@@ -75,50 +87,6 @@ type InputError<I> = I extends Input<infer E, infer _R> ? E : never
 type InputContext<I> = I extends Input<infer _E, infer R> ? R : never
 type OutputError<O> = O extends Output<infer E, infer _R> ? E : never
 type OutputContext<O> = O extends Output<infer _E, infer R> ? R : never
-type OutputStreams<O> =
-  O extends Output<infer _E, infer _R, infer S> ? S : never
-
-/**
- * Number of `Output.toStream` outputs of a command: `0`, `1`, or `2` for two
- * or more. `any` means unknown and is not checked at compile time.
- */
-type StreamOutputCount = 0 | 1 | 2
-
-// `0 extends 1 & X` holds only when `X` is `any`: an unknown count stays
-// unknown. Otherwise distributes, so a possible stream output (`0 | 1`) keeps
-// both outcomes and neither runner accepts the command.
-type AddStreamOutputs<S, O> = 0 extends 1 & (S | O)
-  ? any
-  : S extends unknown
-    ? O extends 0
-      ? S
-      : S extends 0
-        ? 1
-        : 2
-    : never
-
-/**
- * Counts tuples element by element into the accumulator `S`. Arrays of unknown
- * length add nothing only when none of their elements can be a stream output.
- * Tail-recursive so that long output tuples stay within the instantiation
- * depth limit.
- */
-type CountStreamOutputs<
-  O extends ReadonlyArray<OutputLike>,
-  S extends StreamOutputCount = 0
-> = O extends readonly [
-  infer Head,
-  ...infer Tail extends ReadonlyArray<OutputLike>
-]
-  ? CountStreamOutputs<Tail, AddStreamOutputs<S, OutputStreams<Head>>>
-  : O extends readonly []
-    ? S
-    : 0 extends 1 & OutputStreams<O[number]>
-      ? any
-      : [OutputStreams<O[number]>] extends [0]
-        ? S
-        : any
-
 export interface CommandOptions<E, R> {
   /** Global options: a bundle or any single option form. */
   readonly global?: Arg | undefined
@@ -131,18 +99,13 @@ export interface CommandOptions<E, R> {
  * `[global options] ([input options] -i input)* ([output options] output)*`.
  *
  * `E` and `R` are the unions of the error and requirement types of all stream
- * inputs and sink outputs. `S` counts `Output.toStream` outputs so that `run`
- * accepts only `0` and `stream` only `1`. It defaults to `any` (unknown), which
- * leaves the check to runtime, e.g. for commands typed as `Command<E, R>`.
+ * inputs and of all sink and function outputs.
  *
  * Pipeable: `withGlobal`, `withInput` and `withOutput` are also available as
  * data-first or data-last statics, e.g.
  * `command.pipe(Command.withOutput(output))`.
  */
-export class Command<E = never, R = never, S extends StreamOutputCount = any>
-  extends Pipeable.Class
-{
-  declare readonly [StreamOutputs]: S
+export class Command<E = never, R = never> extends Pipeable.Class {
   readonly global: Options | undefined
   readonly inputs: ReadonlyArray<Input<E, R>>
   readonly outputs: ReadonlyArray<Output<E, R>>
@@ -158,103 +121,76 @@ export class Command<E = never, R = never, S extends StreamOutputCount = any>
    * Create a command, inferring `E`/`R` as the union over all inputs and
    * outputs, including heterogeneous arrays.
    */
-  // A separate overload rather than an optional parameter: a configuration
-  // that may be `undefined` would otherwise keep its stream-output count.
-  static make(): Command<never, never, 0>
   static make<
     const I extends ReadonlyArray<InputLike> = readonly [],
     const O extends ReadonlyArray<OutputLike> = readonly []
   >(
-    options: {
+    options?: {
       readonly global?: Arg | undefined
       readonly inputs?: I | undefined
       readonly outputs?: O | undefined
     } & ValidElements<I, O>
   ): Command<
     InputError<I[number]> | OutputError<O[number]>,
-    InputContext<I[number]> | OutputContext<O[number]>,
-    CountStreamOutputs<O>
-  >
-  static make(options?: CommandOptions<any, any>): Command<any, any> {
-    return new Command(options)
+    InputContext<I[number]> | OutputContext<O[number]>
+  > {
+    // `ValidElements` has checked the inferred elements; see `InputLike`.
+    return new Command(options as CommandOptions<any, any>)
   }
 
   /** Data-first or data-last {@link Command.prototype.withGlobal}. */
   static withGlobal: {
-    (
-      options: Arg
-    ): <E, R, S extends StreamOutputCount = any>(
-      self: Command<E, R, S>
-    ) => Command<E, R, S>
-    <E, R, S extends StreamOutputCount = any>(
-      self: Command<E, R, S>,
-      options: Arg
-    ): Command<E, R, S>
-  } = dual(
-    2,
-    <E, R, S extends StreamOutputCount>(self: Command<E, R, S>, options: Arg) =>
-      self.withGlobal(options)
+    (options: Arg): <E, R>(self: Command<E, R>) => Command<E, R>
+    <E, R>(self: Command<E, R>, options: Arg): Command<E, R>
+  } = dual(2, <E, R>(self: Command<E, R>, options: Arg) =>
+    self.withGlobal(options)
   )
 
   /** Data-first or data-last {@link Command.prototype.withInput}. */
   static withInput: {
     <E2, R2>(
       input: Input<E2, R2>
-    ): <E, R, S extends StreamOutputCount = any>(
-      self: Command<E, R, S>
-    ) => Command<E | E2, R | R2, S>
-    <E, R, E2, R2, S extends StreamOutputCount = any>(
-      self: Command<E, R, S>,
+    ): <E, R>(self: Command<E, R>) => Command<E | E2, R | R2>
+    <E, R, E2, R2>(
+      self: Command<E, R>,
       input: Input<E2, R2>
-    ): Command<E | E2, R | R2, S>
-  } = dual(
-    2,
-    <E, R, E2, R2, S extends StreamOutputCount>(
-      self: Command<E, R, S>,
-      input: Input<E2, R2>
-    ) => self.withInput(input)
+    ): Command<E | E2, R | R2>
+  } = dual(2, <E, R, E2, R2>(self: Command<E, R>, input: Input<E2, R2>) =>
+    self.withInput(input)
   )
 
   /** Data-first or data-last {@link Command.prototype.withOutput}. */
   static withOutput: {
-    <E2, R2, S2 extends 0 | 1 = any>(
-      output: Output<E2, R2, S2>
-    ): <E, R, S extends StreamOutputCount = any>(
-      self: Command<E, R, S>
-    ) => Command<E | E2, R | R2, AddStreamOutputs<S, S2>>
-    <E, R, E2, R2, S extends StreamOutputCount = any, S2 extends 0 | 1 = any>(
-      self: Command<E, R, S>,
-      output: Output<E2, R2, S2>
-    ): Command<E | E2, R | R2, AddStreamOutputs<S, S2>>
-  } = dual(
-    2,
-    <E, R, E2, R2, S extends StreamOutputCount, S2 extends 0 | 1>(
-      self: Command<E, R, S>,
-      output: Output<E2, R2, S2>
-    ) => self.withOutput(output)
+    <E2, R2>(
+      output: Output<E2, R2>
+    ): <E, R>(self: Command<E, R>) => Command<E | E2, R | R2>
+    <E, R, E2, R2>(
+      self: Command<E, R>,
+      output: Output<E2, R2>
+    ): Command<E | E2, R | R2>
+  } = dual(2, <E, R, E2, R2>(self: Command<E, R>, output: Output<E2, R2>) =>
+    self.withOutput(output)
   )
 
   /** Append global options to those the command already has. */
-  withGlobal(options: Arg): Command<E, R, S> {
-    return new Command<E, R, S>({
+  withGlobal(options: Arg): Command<E, R> {
+    return new Command<E, R>({
       inputs: this.inputs,
       outputs: this.outputs,
       global: this.global ? new Options([this.global, options]) : options
     })
   }
 
-  withInput<E2, R2>(input: Input<E2, R2>): Command<E | E2, R | R2, S> {
-    return new Command<E | E2, R | R2, S>({
+  withInput<E2, R2>(input: Input<E2, R2>): Command<E | E2, R | R2> {
+    return new Command<E | E2, R | R2>({
       global: this.global,
       inputs: [...this.inputs, input],
       outputs: this.outputs
     })
   }
 
-  withOutput<E2, R2, S2 extends 0 | 1 = any>(
-    output: Output<E2, R2, S2>
-  ): Command<E | E2, R | R2, AddStreamOutputs<S, S2>> {
-    return new Command<E | E2, R | R2, AddStreamOutputs<S, S2>>({
+  withOutput<E2, R2>(output: Output<E2, R2>): Command<E | E2, R | R2> {
+    return new Command<E | E2, R | R2>({
       global: this.global,
       inputs: this.inputs,
       outputs: [...this.outputs, output]
@@ -300,7 +236,7 @@ export class Command<E = never, R = never, S extends StreamOutputCount = any>
     const args: string[] = []
     const inputStreams: Array<CompiledInputStream<E, R>> = []
     const outputStreams: Array<CompiledOutputStream<E, R>> = []
-    const streamOutputFds: Array<number> = []
+    const readOutputs: Array<CompiledReadOutput> = []
     let fd = FIRST_STREAM_FD
 
     try {
@@ -336,7 +272,7 @@ export class Command<E = never, R = never, S extends StreamOutputCount = any>
           if (error) return Result.fail(error)
           args.push(output.destination)
         } else if (output.destination === STREAM_DESTINATION) {
-          streamOutputFds.push(fd)
+          readOutputs.push({ fd, output: output as ReadableOutput })
           args.push(`pipe:${fd++}`)
         } else {
           outputStreams.push({ fd, sink: output.destination })
@@ -369,7 +305,7 @@ export class Command<E = never, R = never, S extends StreamOutputCount = any>
       args,
       inputStreams,
       outputStreams,
-      streamOutputFds
+      readOutputs
     })
   }
 
@@ -412,7 +348,7 @@ const reservedPath = (location: CommandLocation, what: string, path: string) =>
  */
 const ENGINE_OPTIONS: ReadonlyMap<string, string> = new Map([
   ["-i", "Declare inputs with Input.fromFile or Input.fromStream."],
-  ["-progress", "Pass onProgress to FFmpeg.run instead."],
+  ["-progress", "Use onProgress or the progress of FFmpeg.start instead."],
   ["-stdin", "The runner never provides stdin."]
 ])
 

@@ -11,6 +11,7 @@ import {
   Layer,
   type Result,
   Schema,
+  type Scope,
   Sink,
   Stream,
   type Types
@@ -21,6 +22,7 @@ import {
   Command,
   type CommandError,
   type CompiledCommand,
+  type ExitError,
   FFmpeg,
   type FFmpegError,
   FFprobe,
@@ -30,12 +32,16 @@ import {
   Options,
   Output,
   type OutputError,
+  type PipeError,
   type ProbeError,
   type ProbeResult,
   type Progress,
   type ProjectedProbeResult,
+  type ReadableOutput,
   type ReservedPath,
-  type RunResult
+  type Running,
+  type RunResult,
+  type SpawnError
 } from "../../src/index.ts"
 import type { TemporalDuration } from "../../src/utils.ts"
 
@@ -84,7 +90,7 @@ const literal = Command.make({
 assertType<
   Equals<
     typeof literal,
-    Command<SourceError | OtherSourceError | SinkError, Storage | Uploader, 0>
+    Command<SourceError | OtherSourceError | SinkError, Storage | Uploader>
   >
 >(true)
 
@@ -95,7 +101,7 @@ const separate = Command.make({ inputs, outputs })
 assertType<
   Equals<
     typeof separate,
-    Command<SourceError | OtherSourceError | SinkError, Storage | Uploader, 0>
+    Command<SourceError | OtherSourceError | SinkError, Storage | Uploader>
   >
 >(true)
 
@@ -106,10 +112,7 @@ const chained = Command.make({})
   .withOutput(Output.toSink(sink))
   .withGlobal(Options.overwrite())
 assertType<
-  Equals<
-    typeof chained,
-    Command<SourceError | SinkError, Storage | Uploader, 0>
-  >
+  Equals<typeof chained, Command<SourceError | SinkError, Storage | Uploader>>
 >(true)
 
 // Data-last combinators in a pipe accumulate unions exactly like the methods.
@@ -127,10 +130,7 @@ const dataFirst = Command.withOutput(
   Output.toSink(sink)
 )
 assertType<
-  Equals<
-    typeof dataFirst,
-    Command<SourceError | SinkError, Storage | Uploader, 0>
-  >
+  Equals<typeof dataFirst, Command<SourceError | SinkError, Storage | Uploader>>
 >(true)
 
 // A data-last combinator stays generic over the command it is applied to.
@@ -138,8 +138,8 @@ const overwrite = Command.withGlobal(Options.overwrite())
 const addSink = Command.withOutput(Output.toSink(sink))
 assertType<
   Equals<
-    ReturnType<typeof addSink<OtherSourceError, Metrics, 1>>,
-    Command<OtherSourceError | SinkError, Metrics | Uploader, 1>
+    ReturnType<typeof addSink<OtherSourceError, Metrics>>,
+    Command<OtherSourceError | SinkError, Metrics | Uploader>
   >
 >(true)
 const pipedWithStreamInput = Command.make({
@@ -148,7 +148,7 @@ const pipedWithStreamInput = Command.make({
 assertType<
   Equals<
     typeof pipedWithStreamInput,
-    Command<OtherSourceError | SinkError, Uploader, 0>
+    Command<OtherSourceError | SinkError, Uploader>
   >
 >(true)
 
@@ -157,19 +157,19 @@ const files = Command.make({
   inputs: [Input.fromFile("in.mp4")],
   outputs: [Output.toFile("out.mp4")]
 })
-assertType<Equals<typeof files, Command<never, never, 0>>>(true)
+assertType<Equals<typeof files, Command<never, never>>>(true)
 
 // Inputs and outputs built inline with the constructor contribute their own
-// types, `never` without a stream or sink, instead of `any`.
+// types, `never` without a stream or sink, instead of `any` or `unknown`.
 const constructedFiles = Command.make({
   inputs: [new Input("in.mp4")],
   outputs: [new Output("out.mp4")]
 })
-assertType<Equals<typeof constructedFiles, Command<never, never, any>>>(true)
+assertType<Equals<typeof constructedFiles, Command<never, never>>>(true)
 const constructedInput = Command.make({ inputs: [new Input("in.mp4")] })
-assertType<Equals<typeof constructedInput, Command<never, never, 0>>>(true)
+assertType<Equals<typeof constructedInput, Command<never, never>>>(true)
 const constructedDrain = Command.make({ outputs: [new Output(Sink.drain)] })
-assertType<Equals<typeof constructedDrain, Command<never, never, any>>>(true)
+assertType<Equals<typeof constructedDrain, Command<never, never>>>(true)
 const constructedMixed = Command.make({
   inputs: [new Input(source), new Input("in.mp4"), Input.fromFile("b.mp4")],
   outputs: [new Output(sink), new Output("out.mp4"), Output.toStream()]
@@ -177,7 +177,7 @@ const constructedMixed = Command.make({
 assertType<
   Equals<
     typeof constructedMixed,
-    Command<SourceError | SinkError, Storage | Uploader, any>
+    Command<SourceError | SinkError, Storage | Uploader>
   >
 >(true)
 const constructedByConstructor = new Command({
@@ -185,16 +185,14 @@ const constructedByConstructor = new Command({
   outputs: [new Output("out.mp4")]
 })
 assertType<
-  Equals<typeof constructedByConstructor, Command<SourceError, Storage, any>>
+  Equals<typeof constructedByConstructor, Command<SourceError, Storage>>
 >(true)
 const constructedPiped = Command.make({}).pipe(
   Command.withInput(new Input("in.mp4")),
   Command.withOutput(new Output("out.mp4")),
   Command.withOutput(new Output(sink))
 )
-assertType<Equals<typeof constructedPiped, Command<SinkError, Uploader, any>>>(
-  true
-)
+assertType<Equals<typeof constructedPiped, Command<SinkError, Uploader>>>(true)
 const constructedRun = FFmpeg.run(
   Command.make({
     inputs: [new Input("in.mp4")],
@@ -205,52 +203,119 @@ assertType<
   Equals<typeof constructedRun, Effect.Effect<RunResult, FFmpegError, FFmpeg>>
 >(true)
 
-// Output.toStream outputs are counted (`2` means two or more) through every
-// way of building a command.
+// A caller-read output contributes nothing, through every way of building a
+// command.
+const read = Output.toStream({ f: "ogg" })
+assertType<Equals<typeof read, ReadableOutput>>(true)
 const streamed = Command.make({
   inputs: [Input.fromStream(source)],
-  outputs: [Output.toFile("out.mp4"), Output.toStream()]
+  outputs: [Output.toFile("out.mp4"), read]
 })
-assertType<Equals<typeof streamed, Command<SourceError, Storage, 1>>>(true)
-const streamedByMethod = files.withOutput(Output.toStream())
-assertType<Equals<typeof streamedByMethod, Command<never, never, 1>>>(true)
-const twoStreams = streamed.pipe(
-  Command.withOutput(Output.toStream()),
-  Command.withOutput(Output.toFile("other.mp4"))
-)
-assertType<Equals<typeof twoStreams, Command<SourceError, Storage, 2>>>(true)
-const threeStreams = Command.withOutput(twoStreams, Output.toStream())
-assertType<Equals<typeof threeStreams, Command<SourceError, Storage, 2>>>(true)
-declare const flag: boolean
-const maybeStreamed = Command.make({
-  outputs: [flag ? Output.toStream() : Output.toFile("out.mp4")]
-})
-assertType<Equals<typeof maybeStreamed, Command<never, never, 0 | 1>>>(true)
-// Counting stays within the instantiation depth limit for long output tuples.
-type Repeat<
-  T,
-  N extends number,
-  Acc extends ReadonlyArray<T> = []
-> = Acc["length"] extends N ? Acc : Repeat<T, N, readonly [...Acc, T]>
-declare const manyFiles: Repeat<Output<never, never, 0>, 100>
-const manyOutputs = Command.make({
-  outputs: [...manyFiles, Output.toStream(), ...manyFiles]
-})
-assertType<Equals<typeof manyOutputs, Command<never, never, 1>>>(true)
-// Explicit type arguments written before the count existed still apply.
+assertType<Equals<typeof streamed, Command<SourceError, Storage>>>(true)
+const streamedByMethod = files.withOutput(read)
+assertType<Equals<typeof streamedByMethod, Command<never, never>>>(true)
+const streamedByPipe = streamed.pipe(Command.withOutput(Output.toStream()))
+assertType<Equals<typeof streamedByPipe, Command<SourceError, Storage>>>(true)
+// Explicit type arguments still apply.
 const explicitOutput = files.withOutput<SinkError, Uploader>(
   Output.toSink(sink)
 )
-assertType<Equals<typeof explicitOutput, Command<SinkError, Uploader, any>>>(
-  true
-)
-const streamedOutput = FFmpeg.stream(streamed)
+assertType<Equals<typeof explicitOutput, Command<SinkError, Uploader>>>(true)
+const streamedOutput = FFmpeg.stream(streamed, read)
 assertType<
   Equals<
     typeof streamedOutput,
     Stream.Stream<Uint8Array, FFmpegError | SourceError, FFmpeg | Storage>
   >
 >(true)
+
+// The function form contributes its errors and requirements like a sink; its
+// result is ignored.
+const consumed = Output.toStream(
+  (bytes) =>
+    Stream.runDrain(bytes).pipe(
+      Effect.andThen(Effect.service(Uploader)),
+      Effect.andThen(Effect.fail(new SinkError())),
+      Effect.as(42)
+    ),
+  { f: "mp3" }
+)
+assertType<Equals<typeof consumed, Output<SinkError, Uploader>>>(true)
+const withFunction = Command.make({
+  inputs: [Input.fromStream(source)],
+  outputs: [consumed, read, Output.toFile("out.mp4")]
+})
+assertType<
+  Equals<
+    typeof withFunction,
+    Command<SourceError | SinkError, Storage | Uploader>
+  >
+>(true)
+
+// start infers the command's errors and requirements: the handle carries the
+// errors, the effect the requirements and the scope.
+const started = FFmpeg.start(withFunction)
+assertType<
+  Equals<
+    typeof started,
+    Effect.Effect<
+      Running<SourceError | SinkError>,
+      CommandError | SpawnError,
+      FFmpeg | Storage | Uploader | Scope.Scope
+    >
+  >
+>(true)
+Effect.scoped(
+  Effect.gen(function* () {
+    const running = yield* started
+    const bytes = running.read(read)
+    assertType<
+      Equals<
+        typeof bytes,
+        Stream.Stream<Uint8Array, FFmpegError | SourceError | SinkError>
+      >
+    >(true)
+    const result = running.result
+    assertType<
+      Equals<
+        typeof result,
+        Effect.Effect<
+          RunResult,
+          ExitError | PipeError | OutputError | SourceError | SinkError
+        >
+      >
+    >(true)
+    assertType<Equals<typeof running.progress, Stream.Stream<Progress>>>(true)
+    // @ts-expect-error only caller-read outputs can be read
+    running.read(Output.toFile("out.mp4"))
+    // @ts-expect-error a function output is read by its function
+    running.read(consumed)
+    return yield* result
+  })
+)
+FFmpeg.start(files, { progress: false })
+// The service itself does not require FFmpeg.
+const startedByService = Effect.flatMap(Effect.service(FFmpeg), (ffmpeg) =>
+  ffmpeg.start(streamed)
+)
+assertType<
+  Equals<
+    typeof startedByService,
+    Effect.Effect<
+      Running<SourceError>,
+      CommandError | SpawnError,
+      FFmpeg | Storage | Scope.Scope
+    >
+  >
+>(true)
+
+// Command.make is a plain function, also as a callback.
+declare const configs: ReadonlyArray<{
+  readonly inputs: readonly [Input<SourceError, Storage>]
+  readonly outputs: readonly [Output]
+}>
+const mapped = configs.map(Command.make)
+assertType<Equals<typeof mapped, Array<Command<SourceError, Storage>>>>(true)
 
 // compile is synchronous and typed.
 const compiled = literal.compile()
@@ -499,7 +564,9 @@ assertType<
     | "StreamOutput"
   >
 >(true)
-assertType<Equals<Types.ReasonTags<OutputError>, "SinkEndedEarly">>(true)
+assertType<
+  Equals<Types.ReasonTags<OutputError>, "SinkEndedEarly" | "ReaderStoppedEarly">
+>(true)
 declare const failing: Effect.Effect<RunResult, FFmpegError>
 const reservedPath = failing.pipe(
   Effect.catchReason("CommandError", "ReservedPath", (reason) => {
@@ -578,12 +645,14 @@ const ffmpegMock = Layer.mock(FFmpeg, {
   run: () => Effect.succeed({ args: [], stderr: "" }),
   stream: () => Stream.make(new Uint8Array([1]))
 })
+// A mock of `run` alone still provides the service.
+Layer.mock(FFmpeg, { run: () => Effect.succeed({ args: [], stderr: "" }) })
 assertType<Equals<typeof ffmpegMock, Layer.Layer<FFmpeg>>>(true)
 const mockedRun = FFmpeg.run(files).pipe(Effect.provide(ffmpegMock))
 assertType<Equals<typeof mockedRun, Effect.Effect<RunResult, FFmpegError>>>(
   true
 )
-const mockedStream = FFmpeg.stream(streamedByMethod).pipe(
+const mockedStream = FFmpeg.stream(streamedByMethod, read).pipe(
   Stream.provide(ffmpegMock)
 )
 assertType<Equals<typeof mockedStream, Stream.Stream<Uint8Array, FFmpegError>>>(
@@ -629,6 +698,8 @@ Output.toSink(Sink.collect<Uint8Array>())
 Output.toSink(Sink.take<Uint8Array>(1).pipe(Sink.as(undefined)))
 // @ts-expect-error progress callbacks return Effects
 FFmpeg.run(files, { onProgress: () => undefined })
+// Progress callbacks may return any value.
+FFmpeg.run(files, { onProgress: () => Effect.succeed(1) })
 // @ts-expect-error byte sizes need a known unit
 FFprobe.layer({ maxOutputBytes: "16 MB/s" })
 // @ts-expect-error configured binaries are strings
@@ -649,38 +720,22 @@ Command.make({
   // @ts-expect-error output destinations are paths, sinks or streams
   outputs: [{ ...Output.toFile("out.mp4"), destination: 1 }]
 })
-// @ts-expect-error run cannot consume an Output.toStream output
-FFmpeg.run(streamed)
-// @ts-expect-error run cannot consume an Output.toStream output
-FFmpeg.run(twoStreams)
-// @ts-expect-error stream needs an Output.toStream output
-FFmpeg.stream(files)
-// @ts-expect-error stream reads exactly one Output.toStream output
-FFmpeg.stream(twoStreams)
-// @ts-expect-error the output may be a stream output
-FFmpeg.run(maybeStreamed)
-// @ts-expect-error the output may not be a stream output
-FFmpeg.stream(maybeStreamed)
-Effect.flatMap(Effect.service(FFmpeg), (ffmpeg) => {
-  // @ts-expect-error the service checks like run
-  ffmpeg.run(streamedByMethod)
+// @ts-expect-error stream reads a caller-read output
+FFmpeg.stream(files, Output.toFile("out.mp4"))
+// @ts-expect-error a function output is read by its function
+FFmpeg.stream(withFunction, consumed)
+// @ts-expect-error stream needs the output to read
+FFmpeg.stream(streamed)
+Effect.flatMap(Effect.service(FFmpeg), (ffmpeg) =>
   // @ts-expect-error the service checks like stream
-  return Effect.succeed(ffmpeg.stream(chained))
-})
-
-// Commands whose count is unknown are accepted by both and checked at runtime:
-// explicitly typed commands, arrays of unknown length that may contain stream
-// outputs, and outputs built with the constructor.
+  Effect.succeed(ffmpeg.stream(streamed, Output.toSink(sink)))
+)
+// Which outputs a command has is checked when it runs: commands typed without
+// their elements, and outputs built with the constructor, are accepted.
 const annotated: Command<SourceError, Storage> = streamed
-const mixedOutputs = [Output.toFile("out.mp4"), Output.toStream()]
-const fromArray = Command.make({ outputs: mixedOutputs })
-const constructed = files.withOutput(new Output("out.mkv"))
 FFmpeg.run(annotated)
-FFmpeg.stream(annotated)
-FFmpeg.run(fromArray)
-FFmpeg.stream(fromArray)
-FFmpeg.run(constructed)
-FFmpeg.stream(constructed)
+FFmpeg.stream(annotated, read)
+FFmpeg.stream(files.withOutput(new Output("out.mkv")), read)
 
 // Bundle entries are tokens, bundles, tuples and records. A bare argument
 // would render as a stray positional token, so it is only accepted as a value.
@@ -701,12 +756,12 @@ Output.toStream({ f: "ogg" }, "-vn")
 // @ts-expect-error a bare argument is not an option form here either
 Output.toFile("out.mp4", referenced.video)
 const emptyCommand = Command.make()
-assertType<Equals<typeof emptyCommand, Command<never, never, 0>>>(true)
-declare const maybeStreaming:
-  | { readonly outputs: readonly [Output<never, never, 1>] }
+assertType<Equals<typeof emptyCommand, Command<never, never>>>(true)
+declare const maybeConfig:
+  | { readonly inputs: readonly [Input<SourceError, Storage>] }
   | undefined
-// @ts-expect-error a configuration that may be absent would keep its count
-Command.make(maybeStreaming)
+const maybeCommand = Command.make(maybeConfig)
+assertType<Equals<typeof maybeCommand, Command<SourceError, Storage>>>(true)
 // An optional bundle may be passed as it is.
 declare const maybeSeek: Options.Options | undefined
 Input.fromFile("in.mp4", maybeSeek)
