@@ -1,34 +1,22 @@
 # Services and tests
 
-Provide the service layers using `NodeServices.layer` from `@effect/platform-node` or `BunServices.layer` from `@effect/platform-bun`. Use `Layer.provideMerge` if the app also needs platform services such as `FileSystem`. Use Effect 4.0.6+ with `@effect/platform-*` on the same version, and Node.js 26.3+ or Bun 1.4.3+ on Linux or macOS with the binaries installed. Both default to `PATH` lookup.
+Use Effect 4.0.6+ and matching platform packages on Linux or macOS with Node.js 26.3+ or Bun 1.4.3+. Install `ffmpeg` and `ffprobe` on `PATH` or set `binary` per layer.
 
 ```ts
 import { NodeServices } from "@effect/platform-node"
-import { Config, Layer } from "effect"
+import { Layer } from "effect"
 import { FFmpeg, FFprobe } from "ffmpegu"
 
-const media = Layer.merge(
-  FFmpeg.layerConfig({ binary: Config.String("FFMPEG_PATH") }),
-  FFprobe.layer()
-).pipe(Layer.provide(NodeServices.layer))
-```
-
-Apply the resulting layer via `Effect.provide(media)` at the application edge. Use `layer({ binary, forceKillAfter, stderrTailBytes })` for direct settings or `layerConfig` for Effect `Config`. Invalid direct settings are defects. Invalid configured settings fail with `ConfigError`. Defaults are a 5-second termination grace period and a 64 KiB stderr tail. Set `stderrTailBytes: 0` to suppress that tail.
-
-Assert `Result.getOrThrow(command.toArgs())` to test argv without a process. Runner-added flags appear in `RunResult.args`. Mock each service member the code calls (`run`, `stream`, or `start`) with `Layer.mock`; omitted members die when called. Mock `probeWith` for the two-argument call and `probeJson` for the schema overload. Give `probeJson` the document before schema decoding.
-
-```ts
-import { Effect, Layer } from "effect"
-import { FFmpeg, FFprobe } from "ffmpegu"
-
-const mediaTest = Layer.merge(
-  Layer.mock(FFmpeg, { run: () => Effect.succeed({ args: [], stderr: "" }) }),
-  Layer.mock(FFprobe, {
-    probe: () => Effect.succeed({ streams: [] }),
-    probeWith: () => Effect.succeed({ streams: [{ width: 640 }] }),
-    probeJson: () => Effect.succeed({ format: { duration: "12.5" } })
-  })
+const media = Layer.merge(FFmpeg.layer(), FFprobe.layer()).pipe(
+  Layer.provide(NodeServices.layer)
 )
 ```
 
-For runner behavior, provide a fake `ChildProcessSpawner` to the actual service layer. With `@effect/vitest`, use `it.live` for tests that run the real binaries.
+- Apply `Effect.provide(media)` at the application boundary. On Bun use `BunServices.layer` from `@effect/platform-bun`. Use `Layer.provideMerge` to expose platform services such as `FileSystem` too.
+- Both layers accept `binary`, `forceKillAfter` (5 seconds) and `stderrTailBytes` (64 KiB, zero disables retention). Invalid settings are defects. For Effect `Config`, use `layerConfig`, which fails with `ConfigError`.
+
+## Tests
+
+- Inspect `Result.getOrThrow(command.toArgs())` without spawning. `RunResult.args` also includes runner-added flags.
+- Use `Layer.mock` for the service methods called. Omitted methods die on use. For `FFprobe.probeWith`, mock `probeWith` for two arguments or `probeJson` for the schema overload. Return the raw document from `probeJson`.
+- To exercise the runner, provide a fake `ChildProcessSpawner` to the live layer. Use `it.live` with real binaries in `@effect/vitest`.

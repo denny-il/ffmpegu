@@ -1,32 +1,21 @@
-# Errors and runner-owned arguments
+# Errors
 
-Use `Effect.catchTag` for error classes and `Effect.catchReason` or `error.reason._tag` for `CommandError` and `OutputError` reasons.
+Use `Effect.catchTag` for error classes. Match individual `CommandError` or `OutputError` reasons with `Effect.catchReason("CommandError", "ReservedPath", handler)`. Caller errors retain their types. Neither handler recovers a failure accompanied by a cleanup defect. Inspect both with `Effect.catchCause`.
 
-```ts
-import { Effect } from "effect"
-import { type Command, FFmpeg } from "ffmpegu"
-
-declare const command: Command
-const handled = FFmpeg.run(command).pipe(
-  Effect.catchReason("CommandError", "ReservedPath", () => Effect.succeed(undefined)),
-  Effect.catchTag("ExitError", (error) => Effect.succeed(error.exitCode))
-)
-```
-
-| Error | Diagnose |
+| Error | Check |
 | --- | --- |
-| `SpawnError` | Check the configured `binary` and executable availability. |
-| `ExitError` | Inspect `exitCode` and the bounded `stderr` tail. A missing exit code is `null`. |
-| `PipeError` | Library-owned descriptor I/O failed. Check `fd` and `direction`. Caller errors propagate with their original types. |
-| `ProbeOutputError` / `ProbeDecodeError` | Check the byte cap or the JSON and schema, respectively. |
-| `OutputError` | Check [consumer and reader lifetimes](running.md). |
+| `SpawnError` | Executable path and permissions |
+| `ExitError` | `exitCode` (`null` for a signal) and the `stderr` tail |
+| `PipeError` | `fd` and `direction` of the failed pipe |
+| `OutputError` | [Early stops and repeated reads](running.md) |
+| `ProbeOutputError` / `ProbeDecodeError` | [Output limit or JSON schema](probe.md) |
 
-`CommandError` reasons:
+## CommandError reasons
 
-- For `DuplicateInput` or `DuplicateOutput`, create a distinct builder value for each occurrence. For `ForeignReference`, use a reference from an input in the command.
-- For `ReservedOption`, declare inputs with builders and leave `-i`, `-progress`, and `-stdin` to the FFmpeg runner. Reserved names also match standalone value tokens and stream-specifier forms. See [probe-owned options](probe.md).
-- For `ReservedPath`, use builders for media pipes. Descriptor tokens are reserved even as option values, including nested `pipe:` or `fd:` URLs, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/<n>`, and `/proc/{self,thread-self,<pid>}/fd/…`. A bare `-` is reserved as a path and in probe options.
-- For `InvalidArgument`, check the message for rendering failures, such as invalid converted times or non-integer track indices. Use `./-name.mp4` for a leading-dash output path.
-- For `StreamOutput`, check [runner and reader selection](running.md).
+- `DuplicateInput` / `DuplicateOutput` — create a distinct object per position. For `ForeignReference`, use the input object from this command.
+- `ReservedOption` — FFmpeg owns `-i`, `-progress` and `-stdin`, including `-progress:v` and `-/progress`. Standalone value tokens also match. [FFprobe reserves different options](probe.md).
+- `ReservedPath` — use stream builders for pipes. Descriptor paths such as `pipe:1`, `fd:0` and `/dev/stdin` are reserved even as option values. Avoid bare `-` paths.
+- `InvalidArgument` — check for NUL bytes, invalid times or track indices. Prefix leading-dash output paths with `./`.
+- `StreamOutput` — check [runner choice](../SKILL.md) and [output identity](running.md).
 
-Redact paths, URLs, argv, stderr, and nested causes when exporting logs or traces.
+Redact paths, URLs, argv, stderr and nested causes before sharing diagnostics.

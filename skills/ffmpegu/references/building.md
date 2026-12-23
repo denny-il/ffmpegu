@@ -1,6 +1,6 @@
 # Building commands
 
-`Command.make({ global, inputs, outputs })` places input options before each `-i` and output options before each destination. Put `Options.startTime(t)` on the input for fast seeking. `Input.fromFile` also takes URLs, image sequences, and pseudo inputs such as `Input.fromFile("sine=frequency=440", { f: "lavfi" })`. `withGlobal`, `withInput`, and `withOutput` return new commands, including in `command.pipe(Command.withOutput(output))`.
+Place options on the input or output they affect. For fast seeking, put `Options.startTime` on the input. `Input.fromFile` also accepts URLs, image sequences and sources such as `Input.fromFile("sine=frequency=440", { f: "lavfi" })`.
 
 ```ts
 import { Command, Filter, Input, Options, Output } from "ffmpegu"
@@ -22,15 +22,16 @@ const command = Command.make({
 })
 ```
 
-- Mix bundles, records, tuples, and verbatim single tokens such as `"-y"` in input and output options. Pass `undefined` to skip an optional argument. For one option slot such as `global` or `withGlobal`, wrap multiple forms in `Options.make(...forms)`.
-- Records and `[name, value]` tuples skip `undefined`; `[name]` alone is a flag. In records and tuples, `true` emits a bare flag and `false` omits it. For a flag that takes a boolean value, pass `1` or `0`. Bundles append in order. Use separate entries for repeated keys such as `map`. Pass values containing spaces as single arguments without shell quotes.
-- Use `input.video`, `input.audio`, `input.subtitle`, or `input.data`, optionally with `.track(n)` for a zero-based index within that stream type. The command resolves input indices by identity. Use references as option values or filter inputs.
+- Inputs and outputs accept bundles, records, tuples and raw tokens like `"-y"` in order. Use `Options.make(...forms)` for a single slot such as `global`. Pass spaces literally, without shell quotes.
+- Skip optional arguments with `undefined`. Both `{ crf: undefined }` and `["crf", undefined]` are omitted. `["shortest"]` and `{ shortest: true }` emit a flag. `false` omits it. Use `1` or `0` for explicit boolean values.
+- Use separate entries for repeated keys. Explicit mapping disables automatic stream selection, so map audio too if needed. Reuse the same input object for `.video`, `.audio`, `.subtitle` or `.data`. Track indices start at zero within each type.
+- Find helper tables in the package’s `docs/ffmpegu/options.md` and `docs/ffmpegu/filters.md`. Use records or tuples for other options. Format names can differ from extensions (`matroska` for `.mkv`, `mpegts` for `.ts`).
 
 ## Filters
 
-Use `Options.videoFilter(first, ...filters)` or `Options.audioFilter(first, ...filters)` for a chain. The first item can be raw filtergraph text, a filter, a chain, or an `Argument` that renders only filter text. Pass extra FFmpeg keys to typed helpers or use `Filter.make(name, options, labels)`. Filter strings and `Time` adapters are escaped automatically. Other `Argument` values splice raw text. Booleans render as `1`/`0`. For literal `drawtext`, also set `expansion: "none"`.
+Pass filters in order to `Options.videoFilter(...)` or `Options.audioFilter(...)`. For filters without helpers use `Filter.make(name, options, labels)`. Filter options escape strings and render booleans as `1`/`0`. For literal `drawtext`, also set `expansion: "none"`.
 
-Use `Filter.graph(...chainsOrFilters)` with `Options.filterComplex` once per command. Pass names or input references directly in `inputs` and names in `outputs`. Use a shared `Filter.label` value for an output you also map. Split a link before mapping it to multiple consumers.
+Attach a complex graph once. Use names for internal links and `Filter.label` for outputs you map. Each label has one consumer. Use `split` or `asplit` for fan-out.
 
 ```ts
 import { Command, Filter, Input, Options, Output } from "ffmpegu"
@@ -44,23 +45,12 @@ const graph = Filter.graph(
 const command = Command.make({
   global: Options.filterComplex(graph),
   inputs: [video, logo],
-  // An explicit map turns off automatic stream selection: map the audio too.
   outputs: [Output.toFile("marked.mp4", Options.map(marked), { map: video.audio })]
 })
 ```
 
 ## Times and muxers
 
-`Options.startTime`, `Options.duration`, and `Options.to` accept numeric seconds, FFmpeg strings, time objects, Effect `Duration`, and `Temporal.Duration`. Typed filter and muxer helpers convert objects and durations to seconds on designated time keys. Use `Time.seconds(d)` or `Time.timestamp(d)` in generic records or `Filter.make`. Choose the adapter for the key's units.
+`Options.startTime`, `duration` and `to` accept seconds, FFmpeg strings, time objects, Effect `Duration` and `Temporal.Duration`. In raw records or `Filter.make`, use `Time.seconds(d)` or `Time.timestamp(d)` as the field requires.
 
-`Options.hls({ hls_time: 4, hls_flags: ["independent_segments"] })` and `Options.dash({ seg_duration: 4, use_template: true })` set the muxer and take FFmpeg keys. Extra keys pass through. Booleans become `1`/`0` and arrays join with `+`. Use `Output.toFile` for a manifest and create local output directories before running.
-
-## Helper names
-
-Use only these helpers. For anything else, pass a record or tuple, or `Filter.make(name, options, labels)`.
-
-- `Options`: `overwrite` `noOverwrite` `format` `map` `copy` `noVideo` `noAudio` `noSubtitle` `noData` `startTime` `duration` `to` `shortest` `metadata` `movFlags` `filterComplex` `logLevel` `threads` `videoCodec` `videoCopy` `crf` `preset` `tune` `videoProfile` `level` `videoBitrate` `minRate` `maxRate` `bufferSize` `frameRate` `gop` `keyintMin` `bFrames` `refs` `pixelFormat` `size` `aspect` `videoFilter` `audioCodec` `audioCopy` `audioBitrate` `audioQuality` `audioProfile` `audioChannels` `audioSampleRate` `audioSampleFormat` `audioFilter` `subtitleCodec` `subtitleCopy` `hls` `dash` `make`
-- `Filter`: `scale` `fps` `crop` `pad` `format` `setsar` `setdar` `transpose` `hflip` `vflip` `overlay` `drawtext` `select` `setpts` `volume` `atempo` `aresample` `atrim` `asetpts` `afade` `highpass` `lowpass` `aformat` `chain` `graph` `label` `make`
-- `Time`: `seconds` `timestamp`
-
-Bitrate helpers take `(value, unit?)` with unit `"k"`, `"K"`, `"M"`, `"G"`, or `"T"`, or one string such as `"2.5M"`. Codec, format, and preset parameters accept any string FFmpeg accepts.
+`Options.hls({ hls_time: 4 })` and `Options.dash({ seg_duration: 4 })` set the muxer and accept FFmpeg keys. Booleans render as `1`/`0` and arrays join with `+`. Create local directories before writing the manifest with `Output.toFile`.
