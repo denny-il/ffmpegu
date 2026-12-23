@@ -18,7 +18,7 @@ The unions are `FFmpegError = CommandError | SpawnError | ExitError | PipeError 
 
 `ExitError.exitCode` is `null` when the process was terminated by a signal. `binary` tells FFmpeg and FFprobe failures apart in a workflow that runs both.
 
-Errors from your own code keep their identity and type: a failing input stream, sink, function output, or progress callback fails the run with that error, never wrapped in `PipeError`. Interruption stays interruption, and defects stay defects.
+Errors from your own code keep their identity and type: a failing input stream, sink, function output, or progress callback fails the run with that error, never wrapped in `PipeError`. Interruption stays interruption, and defects stay defects. When one of them fails and another's cleanup dies, the run's cause carries both the typed failure and the defect. If its own cleanup dies, Effect turns the typed error into a defect as well. `Effect.catchTag` recovers neither, since a defect remains; inspect the cause, for example with `Effect.catchCause`.
 
 ```ts
 import { Effect } from "effect"

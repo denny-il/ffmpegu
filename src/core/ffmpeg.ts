@@ -52,12 +52,12 @@ import {
   durationOption,
   executableName,
   failureReasons,
-  firstFailure,
   isClosedByReader,
   mapEffectErrors,
   mapStreamErrors,
   orDieInvalid,
   settle,
+  settleAll,
   uniqueReasons,
   validatedConfig
 } from "./process.ts"
@@ -669,41 +669,41 @@ const execute = (
       // an output before.
       const succeeded = yield* Deferred.make<void>()
 
-      // Sink outputs are read like the stream output: by a forwarder into a
-      // one-chunk queue the sink consumes, so that the descriptor keeps being
-      // drained when the sink is interrupted (see `forwardOutput`).
-      const sinkOutputs = yield* Effect.forEach(
-        compiled.outputStreams,
-        (output) =>
-          Effect.map(
-            Queue.bounded<Uint8Array, PipeError | Cause.Done>(1),
-            (queue) => ({ output, queue })
-          )
-      )
-
       const stderrFiber = yield* Effect.forkScoped(
         drainToTail(handle.stderr, 2, stderr)
       )
-      const inputsFiber = yield* Effect.forkScoped(
-        Effect.forEach(
-          compiled.inputStreams,
-          (input) => feedInput(handle, input, closeInputs, sourceInterrupted),
-          { concurrency: "unbounded", discard: true }
-        )
+      // Supervise each input, consumer and progress callback directly. A failing
+      // parallel traversal waits for sibling finalizers, which may need the
+      // supervisor to stop another task before they can finish.
+      const inputFibers = yield* Effect.forEach(
+        compiled.inputStreams,
+        (input) =>
+          Effect.forkScoped(
+            feedInput(handle, input, closeInputs, sourceInterrupted)
+          )
       )
-      const pumpsFiber = yield* Effect.forkScoped(
-        Effect.all(
-          [
-            Effect.forEach(
-              sinkOutputs,
-              ({ output, queue }) => drainOutput(output, queue, succeeded),
-              { concurrency: "unbounded", discard: true }
-            ),
-            onProgress ? deliverProgress(handle, onProgress) : Effect.void
-          ],
-          { concurrency: "unbounded", discard: true }
-        )
+      // Each output has a queue so its forwarder can keep draining the
+      // descriptor when its consumer is interrupted.
+      const sinks = yield* Effect.forEach(compiled.outputStreams, (output) =>
+        Effect.gen(function* () {
+          const queue = yield* Queue.bounded<
+            Uint8Array,
+            PipeError | Cause.Done
+          >(1)
+          const fiber = yield* Effect.forkScoped(
+            drainOutput(output, queue, succeeded)
+          )
+          return { fd: output.fd, queue, fiber }
+        })
       )
+      const pumpFibers: Array<Fiber.Fiber<void, unknown>> = sinks.map(
+        ({ fiber }) => fiber
+      )
+      if (onProgress) {
+        pumpFibers.push(
+          yield* Effect.forkScoped(deliverProgress(handle, onProgress))
+        )
+      }
       // One fiber per descriptor: interrupting a reader stops it from reading,
       // so a forwarder failing must not interrupt the others. Forked before the
       // finalizer below is added, so that they still drain while it runs.
@@ -712,16 +712,16 @@ const execute = (
           ...targets.map((target) =>
             forwardToReader(handle, target, draining, succeeded)
           ),
-          ...sinkOutputs.map(({ output, queue }) =>
-            forwardToSink(handle, output.fd, queue, draining, pumpsFiber)
+          ...sinks.map(({ fd, queue, fiber }) =>
+            forwardToSink(handle, fd, queue, draining, fiber)
           )
         ],
         (forward) => Effect.forkScoped(forward)
       )
       const fibers = [
         stderrFiber,
-        inputsFiber,
-        pumpsFiber,
+        ...inputFibers,
+        ...pumpFibers,
         ...forwardFibers
       ] as const
 
@@ -732,7 +732,7 @@ const execute = (
       // flushed, the pipe breaks or ffmpeg has exited (by itself or through
       // the kill).
       const stopInputs = Deferred.succeed(closeInputs, undefined).pipe(
-        Effect.andThen(Fiber.await(inputsFiber))
+        Effect.andThen(Fiber.awaitAll(inputFibers))
       )
       // Abandons the run: output descriptors are drained (see
       // `forwardOutput`), sinks and the progress callback stop, inputs are
@@ -749,7 +749,7 @@ const execute = (
         yield* Deferred.succeed(draining, undefined)
         yield* Effect.all(
           [
-            Fiber.interrupt(pumpsFiber),
+            Fiber.interruptAll(pumpFibers),
             stopInputs,
             running
               ? Effect.ignore(
@@ -775,7 +775,7 @@ const execute = (
           ) {
             return
           }
-          const exits = yield* Effect.forEach(fibers, settle)
+          const exits = yield* settleAll(fibers)
           const reasons = uniqueReasons(exits.flatMap(failureReasons))
           if (reasons.length > 0) {
             // Finalizers have no typed error channel; these reasons belong to
@@ -801,31 +801,38 @@ const execute = (
           )
         )
 
+      // Preserve the triggering failure before collecting cleanup defects.
+      // For cancellation the scope finalizer performs the same shutdown.
+      const stopOnFailure = Effect.fnUntraced(function* (
+        failure: Exit.Failure<unknown, unknown>
+      ) {
+        if (Cause.hasInterruptsOnly(failure.cause))
+          return yield* Effect.failCause(failure.cause)
+        yield* abandon
+        return yield* failWith(
+          failureReasons(failure),
+          yield* settleAll(fibers)
+        )
+      })
+
       // A reader stopping fails the run, but its forwarder keeps draining
       // the descriptor until the run is abandoned, so it is watched here.
       const stoppedReader = readerStopped
         ? Deferred.await(readerStopped)
         : Effect.never
+      // Joining observes each failure immediately without interrupting peers.
+      // Even when all tasks succeed we must wait for the process exit.
+      const joined = Fiber.joinAll(fibers)
       const raced = yield* Effect.exit(
         Effect.raceFirst(
           awaitExit(handle),
           Effect.raceFirst(
-            firstFailure(fibers),
+            Effect.andThen(joined, Effect.never),
             Effect.raceFirst(Deferred.await(sourceInterrupted), stoppedReader)
           )
         )
       )
-      if (Exit.isFailure(raced)) {
-        if (Cause.hasInterruptsOnly(raced.cause)) {
-          return yield* Effect.failCause(raced.cause)
-        }
-        // A supervised task failed while the process was running.
-        // The triggering failure comes first, then whatever the other tasks
-        // report while being stopped.
-        yield* abandon
-        const exits = yield* Effect.forEach(fibers, settle)
-        return yield* failWith(failureReasons(raced), exits)
-      }
+      if (Exit.isFailure(raced)) return yield* stopOnFailure(raced)
       const exit = raced.value
       if (exit.exitCode !== null) {
         yield* Effect.annotateCurrentSpan("process.exit.code", exit.exitCode)
@@ -838,17 +845,14 @@ const execute = (
         // Inputs and sinks are stopped together: an input finalizer may wait
         // for an output consumer to be released, and consumers no longer end
         // by themselves when ffmpeg failed.
-        const [inputsExit, pumpsExit] = yield* Effect.all(
-          [stopInputs, settle(pumpsFiber)],
+        const [inputExits, pumpExits] = yield* Effect.all(
+          [stopInputs, settleAll(pumpFibers)],
           { concurrency: "unbounded" }
         )
         // Outputs are not awaited for a failed process; stderr is, for the
         // diagnostics. The exit is reported first, along with any genuine
         // failure of the other tasks.
-        const outputExits = [
-          pumpsExit,
-          ...(yield* Effect.forEach(forwardFibers, settle))
-        ]
+        const outputExits = [...pumpExits, ...(yield* settleAll(forwardFibers))]
         const stderrExit = yield* Fiber.await(stderrFiber)
         const exitError = new ExitError({
           binary: settings.binary,
@@ -858,40 +862,18 @@ const execute = (
         })
         return yield* failWith(
           [Cause.makeFailReason(exitError), ...exit.reasons],
-          [inputsExit, ...outputExits, stderrExit]
+          [...inputExits, ...outputExits, stderrExit]
         )
       }
 
       yield* Deferred.succeed(succeeded, undefined)
-      const inputsExit = yield* stopInputs
-      if (failureReasons(inputsExit).length > 0) {
-        const others = yield* Effect.forEach(
-          [pumpsFiber, ...forwardFibers, stderrFiber],
-          settle
-        )
-        return yield* failWith([], [inputsExit, ...others])
-      }
-
-      // Remaining output, the last progress update and stderr are still in
-      // flight; they stay supervised until they complete. A caller-read
-      // output completes once its reader took the rest.
-      const remaining = [pumpsFiber, ...forwardFibers, stderrFiber] as const
+      // Keep watching every task while inputs close. An input finalizer may
+      // need a sink to stop, and another sink can still fail on its last write.
+      yield* Deferred.succeed(closeInputs, undefined)
       const drained = yield* Effect.exit(
-        Effect.raceFirst(
-          Effect.forEach(remaining, Fiber.join, {
-            concurrency: "unbounded",
-            discard: true
-          }),
-          stoppedReader
-        )
+        Effect.raceFirst(joined, stoppedReader)
       )
-      if (Exit.isFailure(drained)) {
-        if (Cause.hasInterruptsOnly(drained.cause)) {
-          return yield* Effect.failCause(drained.cause)
-        }
-        const exits = yield* Effect.forEach(remaining, settle)
-        return yield* failWith(failureReasons(drained), exits)
-      }
+      if (Exit.isFailure(drained)) return yield* stopOnFailure(drained)
       return { args, stderr: stderr.text() } satisfies RunResult
     })
   )
@@ -1030,9 +1012,8 @@ const feedInput = (
             Cause.hasInterruptsOnly(producerExit.cause)
           // Releasing the descriptor can give ffmpeg EOF (the platform
           // destroys it when the consumer is interrupted), and interruptions
-          // are dropped once ffmpeg exited (see `failureReasons`). This feeder's own failure only reaches the
-          // supervisor once its siblings stopped, so a successful exit could
-          // win and turn the run into a success. The supervisor is told first.
+          // are dropped once ffmpeg exited (see `failureReasons`). The supervisor
+          // is told first, so that a successful exit cannot hide this one.
           if (selfInterrupted) {
             // Interruptions only, so no typed error.
             yield* Deferred.failCause(
@@ -1167,7 +1148,7 @@ const forwardToReader = (
  * A failure is reported by the sink once it takes it from the queue; failing
  * right away would make the supervisor interrupt a sink still busy with a
  * chunk, which would then not observe it. The forwarder still fails with it
- * after the sinks stopped (the same error, reported once), so that it is
+ * after its sink stopped (the same error, reported once), so that it is
  * kept should the sink have stopped before taking it.
  */
 const forwardToSink = (
@@ -1175,7 +1156,7 @@ const forwardToSink = (
   fd: number,
   queue: Queue.Enqueue<Uint8Array, PipeError | Cause.Done>,
   draining: Deferred.Deferred<void>,
-  sinks: Fiber.Fiber<unknown, unknown>
+  sink: Fiber.Fiber<unknown, unknown>
 ) =>
   forwardOutput(handle, fd, queue, draining).pipe(
     Effect.onExit((exit) =>
@@ -1189,7 +1170,7 @@ const forwardToSink = (
     // stopped while still busy never took the failure. Finalizers have no
     // typed error channel; the cause is merged into the forwarder's exit.
     Effect.catchCause((cause) =>
-      Fiber.await(sinks).pipe(
+      Fiber.await(sink).pipe(
         Effect.ensuring(Effect.failCause(cause) as Effect.Effect<never>)
       )
     )

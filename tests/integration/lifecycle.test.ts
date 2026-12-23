@@ -263,9 +263,8 @@ it.live(
 
         const exit = yield* Effect.exit(FFmpeg.run(command))
 
-        // Effect turns the typed error into a defect next to the sibling's.
-        expect(failures(exit)).toEqual([])
-        expect(hasDefect(exit, failure)).toBe(true)
+        expect(failures(exit)).toEqual([failure])
+        expect(hasDefect(exit, failure)).toBe(false)
         expect(hasDefect(exit, defect)).toBe(true)
         expect(cleanups.count).toBe(1)
         expect(pids().filter(alive)).toEqual([])
@@ -308,9 +307,8 @@ it.live(
           })
         )
 
-        // Effect turns the typed error into a defect next to the sibling's.
-        expect(failures(exit)).toEqual([])
-        expect(hasDefect(exit, failure)).toBe(true)
+        expect(failures(exit)).toEqual([failure])
+        expect(hasDefect(exit, failure)).toBe(false)
         expect(hasDefect(exit, defect)).toBe(true)
         expect(cleanups.count).toBe(1)
         expect(pids().filter(alive)).toEqual([])
