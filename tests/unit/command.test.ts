@@ -365,6 +365,11 @@ describe("Command", () => {
       "onProgress"
     ],
     [
+      "-progress loaded from a file",
+      Options.make(["-/progress", "/tmp/p.txt"]),
+      "onProgress"
+    ],
+    [
       "-progress with a specifier",
       Options.make(["-progress:v", "/tmp/p.txt"]),
       "onProgress"
@@ -385,6 +390,23 @@ describe("Command", () => {
     expect(error.reason._tag).toBe("ReservedOption")
     expect(error.message).toContain(hint)
   })
+
+  it.each([
+    [
+      "global option",
+      Command.make({ global: Options.make(["-headers", "secret\0"]) })
+    ],
+    ["input path", Command.make({ inputs: [Input.fromFile("secret\0")] })],
+    ["output path", Command.make({ outputs: [Output.toFile("secret\0")] })]
+  ])(
+    "should reject a NUL byte without quoting the value (%s)",
+    (_, command) => {
+      const error = compileError(command)
+      expect(error.reason._tag).toBe("InvalidArgument")
+      expect(error.message).toContain("NUL")
+      expect(error.message).not.toContain("secret")
+    }
+  )
 
   it("should reject a raw -i that would shift declared input indices", () => {
     const declared = Input.fromFile("declared.mp4")

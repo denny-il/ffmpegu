@@ -84,9 +84,10 @@ The compiled argv does not include the flags the runner prepends itself (`-nostd
 Compilation rejects descriptions that would conflict with how ffmpegu drives the process. Each failure is a `CommandError` with a tagged [reason](errors.md#command-error-reasons).
 
 - **Declare inputs through `inputs`.** A raw `-i` option would shift stream indices, so it is rejected (`ReservedOption`).
-- **Leave process plumbing to the runner.** `-progress` and `-stdin`, including stream-specifier spellings such as `-progress:v`, are rejected (`ReservedOption`). Pass `onProgress` to `FFmpeg.run` or read `running.progress` of `FFmpeg.start` instead.
+- **Leave process plumbing to the runner.** `-progress` and `-stdin`, including spellings such as `-progress:v` and `-/progress`, are rejected (`ReservedOption`). Pass `onProgress` to `FFmpeg.run` or read `running.progress` of `FFmpeg.start` instead.
 - **Use stream constructors for pipes.** Input and output paths and option values that address a descriptor, such as `pipe:1`, `fd:0`, `/dev/stdin`, or `/proc/self/fd/…`, are rejected (`ReservedPath`), as is an input or output path of `-`. Use `Input.fromStream`, `Output.toSink`, or `Output.toStream` instead.
 - **Output paths cannot start with a dash.** FFmpeg would parse them as options, so they fail with `InvalidArgument`; write `./-name.mp4`.
+- **No NUL bytes.** A process cannot receive them in an argument, so paths and options containing one fail with `InvalidArgument`.
 - **One object, one position.** Passing the same input or output object twice is rejected (`DuplicateInput`, `DuplicateOutput`). Create a second `Input.fromFile` for the same file.
 
 Option validation is deliberately conservative: a standalone token spelled exactly like a reserved option is rejected even when it was meant as another option's value. Embedded text such as `title=-i` is fine.
