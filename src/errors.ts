@@ -204,10 +204,25 @@ export class ReaderStoppedEarly extends Schema.TaggedClass<ReaderStoppedEarly>()
   }
 }
 
-/** A consumer of an output stopped before consuming the whole output. */
+/**
+ * The function of the output on `fd` ran its stream more than once, e.g. by
+ * retrying. The bytes already read are gone, so a second read has a gap.
+ */
+export class StreamReadTwice extends Schema.TaggedClass<StreamReadTwice>()(
+  "StreamReadTwice",
+  { fd: Schema.Number }
+) {
+  get message() {
+    return `The stream of the output on fd ${this.fd} was read more than once; its bytes cannot be replayed. Retry the whole run instead.`
+  }
+}
+
+/** A consumer of an output did not read the whole output exactly once. */
 export class OutputError extends Schema.TaggedError<OutputError>()(
   "OutputError",
-  { reason: Schema.Union([SinkEndedEarly, ReaderStoppedEarly]) }
+  {
+    reason: Schema.Union([SinkEndedEarly, ReaderStoppedEarly, StreamReadTwice])
+  }
 ) {
   // See `CommandError.message`.
   override readonly message: string = this.reason.message

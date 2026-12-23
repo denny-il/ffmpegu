@@ -6,6 +6,7 @@ import {
   FFmpeg,
   Input,
   Output,
+  OutputError,
   PipeError
 } from "../../src/index.ts"
 import { makeFakeSpawner } from "./fake-spawner.ts"
@@ -165,6 +166,43 @@ describe("function outputs", () => {
       })
     )
   }
+
+  it.effect("fail the run when a retry reads their stream again", () =>
+    Effect.gen(function* () {
+      const { ffmpeg, next } = yield* setup()
+      const uploads: Array<number> = []
+      const output = Output.toStream(
+        (bytes) =>
+          Effect.suspend(() => {
+            const attempt = uploads.push(0) - 1
+            return Stream.runForEach(bytes, (chunk) => {
+              uploads[attempt]! += chunk.length
+              return attempt === 0 ? Effect.fail("upload failed") : Effect.void
+            })
+          }).pipe(Effect.retry({ times: 1 })),
+        { f: "ogg" }
+      )
+      const fiber = yield* Effect.forkChild(
+        ffmpeg.run(
+          Command.make({
+            inputs: [Input.fromFile("in.mp4")],
+            outputs: [output]
+          })
+        )
+      )
+      const process = yield* next
+      yield* process.emit(4, "abc")
+      yield* process.emit(4, "defgh")
+      yield* process.endOutput(4)
+      yield* process.exit(0)
+
+      const error = yield* Fiber.join(fiber).pipe(Effect.flip)
+      assert.instanceOf(error, OutputError)
+      assert.strictEqual(error.reason._tag, "StreamReadTwice")
+      // The second attempt never received the truncated rest.
+      assert.deepStrictEqual(uploads, [3, 0])
+    })
+  )
 
   it.effect("run next to the output FFmpeg.stream reads", () =>
     Effect.gen(function* () {

@@ -49,7 +49,8 @@ export {
   ReservedPath,
   SinkEndedEarly,
   SpawnError,
-  StreamOutput
+  StreamOutput,
+  StreamReadTwice
 } from "./errors.ts"
 export * as Filter from "./filters/index.ts"
 export * as Options from "./options/index.ts"

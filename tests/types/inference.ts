@@ -565,7 +565,10 @@ assertType<
   >
 >(true)
 assertType<
-  Equals<Types.ReasonTags<OutputError>, "SinkEndedEarly" | "ReaderStoppedEarly">
+  Equals<
+    Types.ReasonTags<OutputError>,
+    "SinkEndedEarly" | "ReaderStoppedEarly" | "StreamReadTwice"
+  >
 >(true)
 declare const failing: Effect.Effect<RunResult, FFmpegError>
 const reservedPath = failing.pipe(
