@@ -16,7 +16,7 @@ pnpm add ffmpegu effect @effect/platform-node
 
 The package does not bundle FFmpeg. By default the services run `ffmpeg` and `ffprobe` from `PATH`; [configure](configuration.md) a different binary per Layer.
 
-The live Layers depend on Effect's `ChildProcessSpawner`, which is still an unstable Effect API. ffmpegu needs Effect 4.0.6 or later and is tested against that version and a recent 4.x release. Keep `effect` and the `@effect/platform-*` packages on the same version; if your lockfile resolves `@effect/platform-node-shared` to a newer one, pin it with an override. When a typed error and a defect occur together, Effect reports the typed error as a defect.
+The live Layers depend on Effect's `ChildProcessSpawner`, which is still an unstable Effect API. ffmpegu needs Effect 4.0.6 or later and is tested against that version and a recent 4.x release. Keep `effect` and the `@effect/platform-*` packages on the same version; if your lockfile resolves `@effect/platform-node-shared` to a newer one, pin it with an override.
 
 ## The model
 

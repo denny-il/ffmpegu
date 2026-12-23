@@ -1040,10 +1040,8 @@ describe("FFmpeg", () => {
       const fiber = yield* Effect.forkChild(ffmpeg.run(command))
       const process = yield* next
 
-      // Combining the feeders' causes, Effect turns the typed error into a
-      // defect next to the sibling's (from Effect 4.0.6).
       assert.deepStrictEqual(describeCause(yield* Fiber.await(fiber)), [
-        ["Die", sourceError],
+        ["Fail", sourceError],
         ["Die", defect]
       ])
       assert.strictEqual((yield* process.kills).length, 1)

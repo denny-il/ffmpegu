@@ -89,19 +89,6 @@ export const drainToTail = (
     Stream.runForEach((chunk) => Effect.sync(() => tail.push(chunk)))
   )
 
-/**
- * Never succeeds; fails as soon as any of the fibers fails (or dies, or is
- * interrupted). Raced against process exit so that no supervised task can
- * fail unnoticed while the process is running.
- */
-export const firstFailure = <E>(
-  fibers: ReadonlyArray<Fiber.Fiber<unknown, E>>
-): Effect.Effect<never, E> =>
-  Effect.forEach(fibers, Fiber.join, {
-    concurrency: "unbounded",
-    discard: true
-  }).pipe(Effect.andThen(Effect.never))
-
 const EXPECTED_CLOSE_CODES: ReadonlySet<unknown> = new Set([
   "EPIPE",
   "ECONNRESET",
@@ -310,6 +297,12 @@ export const settle = <A, E>(
   fiber: Fiber.Fiber<A, E>
 ): Effect.Effect<Exit.Exit<A, E>> =>
   Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)))
+
+/** `settle` for several fibers at once: their finalizers may wait for each other. */
+export const settleAll = <A, E>(
+  fibers: ReadonlyArray<Fiber.Fiber<A, E>>
+): Effect.Effect<Array<Exit.Exit<A, E>>> =>
+  Fiber.interruptAll(fibers).pipe(Effect.andThen(Fiber.awaitAll(fibers)))
 
 /**
  * The reasons of a settled fiber's exit, without interruptions.
