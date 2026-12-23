@@ -27,7 +27,12 @@ import {
   ForeignReference,
   invalidStreamIndexDetail
 } from "./references.ts"
-import { isDescriptorPath, isReservedInputPath } from "./validation.ts"
+import {
+  hasNul,
+  isDescriptorPath,
+  isReservedInputPath,
+  optionName
+} from "./validation.ts"
 
 /** File descriptor reserved for `-progress`; set up only when progress is requested. */
 export const PROGRESS_FD = 3
@@ -347,19 +352,16 @@ const reservedPath = (location: CommandLocation, what: string, path: string) =>
  *   provide.
  */
 const ENGINE_OPTIONS: ReadonlyMap<string, string> = new Map([
-  ["-i", "Declare inputs with Input.fromFile or Input.fromStream."],
-  ["-progress", "Use onProgress or the progress of FFmpeg.start instead."],
-  ["-stdin", "The runner never provides stdin."]
+  ["i", "Declare inputs with Input.fromFile or Input.fromStream."],
+  ["progress", "Use onProgress or the progress of FFmpeg.start instead."],
+  ["stdin", "The runner never provides stdin."]
 ])
 
-/**
- * ffmpeg resolves an option by the name before its first `:`, so stream
- * specifiers (`-progress:v`) do not change which option is set.
- */
-const optionName = (token: string) => {
-  const separator = token.indexOf(":")
-  return separator === -1 ? token : token.slice(0, separator)
-}
+// The value is left out of the message: it may be a credential.
+const nulByte = (what: string) =>
+  new CommandError({
+    reason: new InvalidArgument({ message: `${what} contains a NUL byte.` })
+  })
 
 function pushOptions(
   args: string[],
@@ -370,10 +372,10 @@ function pushOptions(
   const what = describeOptions(location)
   const rendered = options.getArgs(refs)
   for (const token of rendered) {
+    if (hasNul(token)) return nulByte(`One of the ${what}`)
     if (isDescriptorPath(token)) return reservedPath(location, what, token)
-    const hint = token.startsWith("-")
-      ? ENGINE_OPTIONS.get(optionName(token))
-      : undefined
+    const name = optionName(token)
+    const hint = name === undefined ? undefined : ENGINE_OPTIONS.get(name)
     if (hint !== undefined) {
       return new CommandError({
         reason: new ReservedOption({
@@ -389,6 +391,7 @@ function pushOptions(
 }
 
 function validateInputPath(path: string, location: CommandLocation) {
+  if (hasNul(path)) return nulByte(`${describeLocation(location)} path`)
   // "-" is stdin, which the runner does not provide.
   if (isReservedInputPath(path)) {
     return reservedPath(location, describeLocation(location), path)
@@ -398,6 +401,7 @@ function validateInputPath(path: string, location: CommandLocation) {
 
 function validateOutputPath(path: string, location: CommandLocation) {
   const what = describeLocation(location)
+  if (hasNul(path)) return nulByte(`${what} path`)
   if (isReservedInputPath(path)) {
     return reservedPath(location, what, path)
   }

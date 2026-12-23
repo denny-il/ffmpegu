@@ -14,7 +14,7 @@ import {
   ForeignReference,
   invalidStreamIndexDetail
 } from "../core/references.ts"
-import { isReservedInputPath } from "../core/validation.ts"
+import { hasNul, isReservedInputPath, optionName } from "../core/validation.ts"
 
 const RESERVED_OPTIONS = new Set([
   "i",
@@ -29,7 +29,7 @@ export const probeArgs = (
   input: string,
   options?: Options
 ): Result.Result<ReadonlyArray<string>, CommandError> => {
-  if (input.includes("\0")) {
+  if (hasNul(input)) {
     return fail(
       new InvalidArgument({ message: "Probe input contains a NUL byte." })
     )
@@ -66,7 +66,7 @@ export const probeArgs = (
   }
 
   for (const token of args) {
-    if (token.includes("\0"))
+    if (hasNul(token))
       return fail(
         new InvalidArgument({ message: "Probe option contains a NUL byte." })
       )
@@ -79,13 +79,9 @@ export const probeArgs = (
         })
       )
     }
-    // Normalize stream specifiers and FFmpeg's file-loaded option spelling.
     // Inspect all tokens, like Command.compile, including raw builder args.
-    const name = token.replace(/^-+\/?/, "").split(":", 1)[0]
-    if (
-      token === "--" ||
-      (token.startsWith("-") && RESERVED_OPTIONS.has(name))
-    ) {
+    const name = optionName(token)
+    if (token === "--" || (name !== undefined && RESERVED_OPTIONS.has(name))) {
       return fail(
         new ReservedOption({
           option: token,
