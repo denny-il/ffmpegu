@@ -3,6 +3,8 @@
 	"compilerOptions": {
 		"noEmit": false,
 		"declaration": true,
-		"sourceMap": true
+		"sourceMap": true,
+		// The package ships dist without src, so the maps carry the sources.
+		"inlineSources": true
 	}
 }

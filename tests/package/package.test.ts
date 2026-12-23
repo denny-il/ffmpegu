@@ -60,6 +60,17 @@ afterAll(() => {
   if (consumer) rmSync(consumer, { recursive: true, force: true })
 })
 
+it("publishes source maps that carry their sources", () => {
+  // The package has no src for the maps to point at.
+  const map = JSON.parse(
+    readFileSync(
+      join(consumer, "node_modules/ffmpegu/dist/core/ffmpeg.js.map"),
+      "utf8"
+    )
+  )
+  expect(map.sourcesContent?.[0]).toContain("class FFmpeg")
+})
+
 describe("published declarations", () => {
   const typecheck = (file: string, flags: ReadonlyArray<string>) =>
     execute(process.execPath, [
