@@ -134,6 +134,8 @@ As input options, `startTime` and `duration` seek and limit the input; as output
 | `hls(settings)`         | `-f hls` plus HLS muxer options  |
 | `dash(settings)`        | `-f dash` plus DASH muxer options |
 
+`format` takes FFmpeg's format names, which are not always the file extension: `matroska` for `.mkv`, `mpegts` for `.ts`. `aac` and `m4a` only read; write raw AAC with `adts` and `.m4a` files with `ipod`.
+
 ### HLS and DASH
 
 `hls(settings)` and `dash(settings)` render `-f hls` / `-f dash` followed by the settings, in key order. Keys are FFmpeg's own muxer option names (`hls_time`, `hls_playlist_type`, `seg_duration`, `use_template`, …), so FFmpeg's documentation applies directly. The typed keys are hints for autocompletion, not a closed set: any other key, such as `hls_enc` or a muxer option added in a newer FFmpeg, passes through unchanged.
