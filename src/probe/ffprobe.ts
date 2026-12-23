@@ -46,9 +46,10 @@ export interface FFprobeConfig {
   /**
    * Grace period after SIGTERM before SIGKILL. Defaults to 5 seconds. Must
    * not be negative or NaN; `0` (or `-0`) escalates at once, `"Infinity"`
-   * never does. Strings with a leading `-` are rejected. Every element of a tuple and field of a duration object must
-   * be non-negative (mixed signs are rejected), with a total of at most
-   * `Number.MAX_SAFE_INTEGER` nanoseconds (about 104 days).
+   * never does. Strings with a leading `-` are rejected. Every element of a
+   * tuple and field of a duration object must be non-negative (mixed signs are
+   * rejected), with a total of at most `Number.MAX_SAFE_INTEGER` nanoseconds
+   * (about 104 days).
    */
   readonly forceKillAfter?: Duration.Input | undefined
   /**

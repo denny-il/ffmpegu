@@ -141,9 +141,10 @@ export interface FFmpegConfig {
   /**
    * Grace period after SIGTERM before SIGKILL. Defaults to 5 seconds. Must
    * not be negative or NaN; `0` (or `-0`) escalates at once, `"Infinity"`
-   * never does. Strings with a leading `-` are rejected. Every element of a tuple and field of a duration object must
-   * be non-negative (mixed signs are rejected), with a total of at most
-   * `Number.MAX_SAFE_INTEGER` nanoseconds (about 104 days).
+   * never does. Strings with a leading `-` are rejected. Every element of a
+   * tuple and field of a duration object must be non-negative (mixed signs are
+   * rejected), with a total of at most `Number.MAX_SAFE_INTEGER` nanoseconds
+   * (about 104 days).
    */
   readonly forceKillAfter?: Duration.Input | undefined
   /**
@@ -679,16 +680,16 @@ const execute = (
         ChildProcess.AdditionalFdConfig
       > = {}
       if (onProgress) {
-        additionalFds[ChildProcess.fdName(PROGRESS_FD)] = { type: "output" }
+        additionalFds[`fd${PROGRESS_FD}`] = { type: "output" }
       }
       for (const { fd } of compiled.inputStreams) {
-        additionalFds[ChildProcess.fdName(fd)] = { type: "input" }
+        additionalFds[`fd${fd}`] = { type: "input" }
       }
       for (const { fd } of compiled.outputStreams) {
-        additionalFds[ChildProcess.fdName(fd)] = { type: "output" }
+        additionalFds[`fd${fd}`] = { type: "output" }
       }
       for (const { fd } of targets) {
-        additionalFds[ChildProcess.fdName(fd)] = { type: "output" }
+        additionalFds[`fd${fd}`] = { type: "output" }
       }
 
       // Media only travels over dedicated descriptors; stdin/stdout are unused.
