@@ -55,6 +55,8 @@ export interface FakeProcess {
 }
 
 export interface FakeSpawnerOptions {
+  /** Awaited after creating the process, before the spawn returns. */
+  readonly spawnGate?: Effect.Effect<void>
   /** Fail spawning with this error. */
   readonly spawnError?: PlatformError.PlatformError
   /** Keep running when killed (a process ignoring SIGTERM). */
@@ -237,6 +239,7 @@ export const makeFakeSpawner = Effect.fnUntraced(function* (
         )
       )
       yield* Queue.offer(spawned, process)
+      if (options.spawnGate) yield* options.spawnGate
 
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1234),

@@ -7,7 +7,7 @@ import {
   Fiber,
   Layer,
   Ref,
-  type Scope,
+  Scope,
   Stream
 } from "effect"
 import {
@@ -515,6 +515,44 @@ describe("FFmpeg.start", () => {
       const process = yield* next
       yield* process.exit(0)
       assert.isTrue(Exit.isSuccess(yield* Fiber.await(fiber)))
+    })
+  )
+
+  it.effect("interrupted while starting stops the process", () =>
+    Effect.gen(function* () {
+      const { layer, next } = yield* setup({ spawnGate: Effect.never })
+      const scope = yield* Scope.make()
+      const starting = yield* FFmpeg.start(toFile).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      const process = yield* next
+      yield* Fiber.interrupt(starting)
+      // The caller's scope is still open.
+      assert.isTrue(yield* process.released)
+      yield* Scope.close(scope, Exit.void)
+    })
+  )
+
+  it.effect("leaves the caller's scope once its outcome was observed", () =>
+    Effect.gen(function* () {
+      const { layer, next } = yield* setup()
+      const scope = yield* Scope.make()
+      const start = FFmpeg.start(toFile).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer)
+      )
+      for (const code of [0, 1]) {
+        const running = yield* start
+        const process = yield* next
+        assert.strictEqual(scope.state._tag, "Open")
+        yield* process.exit(code)
+        yield* Effect.exit(running.result)
+        // Nothing of the run is registered in the scope anymore.
+        assert.strictEqual(scope.state._tag, "Empty")
+      }
+      yield* Scope.close(scope, Exit.void)
     })
   )
 
