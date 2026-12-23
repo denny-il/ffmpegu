@@ -113,7 +113,7 @@ export class CommandError extends Schema.TaggedError<CommandError>()(
       InvalidArgument,
       StreamOutput
     ]),
-    cause: Schema.optional(Schema.Unknown)
+    cause: Schema.optional(Schema.Defect())
   }
 ) {
   // An own property rather than a getter so `toJSON` and `stack` include it.
@@ -126,7 +126,7 @@ export class CommandError extends Schema.TaggedError<CommandError>()(
  */
 export class SpawnError extends Schema.TaggedError<SpawnError>()("SpawnError", {
   binary: Schema.String,
-  cause: Schema.Unknown
+  cause: Schema.Defect()
 }) {
   // See `CommandError.message`.
   override readonly message: string = `Failed to spawn ${this.binary}`
@@ -149,7 +149,7 @@ export class ExitError extends Schema.TaggedError<ExitError>()("ExitError", {
   binary: Schema.optional(Schema.String),
   exitCode: Schema.NullOr(Schema.Number),
   stderr: Schema.String,
-  cause: Schema.optional(Schema.Unknown)
+  cause: Schema.optional(Schema.Defect())
 }) {
   // See `CommandError.message`.
   override readonly message: string = (() => {
@@ -175,7 +175,7 @@ export class ExitError extends Schema.TaggedError<ExitError>()("ExitError", {
 export class PipeError extends Schema.TaggedError<PipeError>()("PipeError", {
   fd: Schema.Number,
   direction: Schema.Literals(["input", "output"]),
-  cause: Schema.Unknown
+  cause: Schema.Defect()
 }) {
   // See `CommandError.message`.
   override readonly message: string = `Failed to ${this.direction === "input" ? "write to" : "read from"} fd ${this.fd}`
@@ -233,7 +233,7 @@ export class ProbeDecodeError extends Schema.TaggedError<ProbeDecodeError>()(
   "ProbeDecodeError",
   {
     message: Schema.String,
-    cause: Schema.Unknown
+    cause: Schema.Defect()
   }
 ) {}
 
