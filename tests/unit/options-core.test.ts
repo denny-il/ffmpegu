@@ -121,4 +121,11 @@ describe("Options Core", { concurrent: false }, () => {
     }
     expect(Options.make(settings).getArgs(refs)).toEqual(["-preset", "slow"])
   })
+
+  it("should omit tuples with an undefined value but keep flag tuples", () => {
+    const crf: number | undefined = undefined
+    expect(
+      Options.make(["crf", crf], ["shortest"], ["preset", "slow"]).getArgs(refs)
+    ).toEqual(["-shortest", "-preset", "slow"])
+  })
 })
