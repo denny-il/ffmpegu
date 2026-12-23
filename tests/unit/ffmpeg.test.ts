@@ -815,6 +815,46 @@ describe("FFmpeg", () => {
     })
   )
 
+  it.effect("a source interrupting itself wins over ffmpeg failing on it", () =>
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>()
+      const releasing = yield* Deferred.make<void>()
+      const exited = yield* Deferred.make<void>()
+      const { ffmpeg, next } = yield* setup(undefined, {
+        inputSink: () =>
+          Sink.forEach(() => Deferred.succeed(written, undefined)).pipe(
+            Sink.ensuring(
+              Effect.andThen(
+                Deferred.succeed(releasing, undefined),
+                Deferred.await(exited)
+              )
+            )
+          )
+      })
+      const command = Command.make({
+        inputs: [
+          Input.fromStream(
+            Stream.make(bytes(1)).pipe(
+              Stream.concat(
+                Stream.fromEffect(
+                  Effect.andThen(Deferred.await(written), Effect.interrupt)
+                )
+              )
+            )
+          )
+        ],
+        outputs: [Output.toFile("out.mp4")]
+      })
+      const fiber = yield* Effect.forkChild(ffmpeg.run(command))
+      const process = yield* next
+      yield* Deferred.await(releasing)
+      yield* process.exit(1)
+      yield* Deferred.succeed(exited, undefined)
+      const exit = yield* Fiber.await(fiber)
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+    })
+  )
+
   it.effect("interrupts the run when a caller source interrupts itself", () =>
     Effect.gen(function* () {
       const { ffmpeg, next } = yield* setup()
