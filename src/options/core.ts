@@ -15,7 +15,7 @@ export type ArgValue = string | number | boolean | Argument
 export type Arg =
   | string
   | Options
-  | readonly [string, ArgValue?]
+  | readonly [string, (ArgValue | undefined)?]
   | Readonly<Record<string, ArgValue | undefined>>
 
 /** An immutable list of ffmpeg or ffprobe arguments. */
