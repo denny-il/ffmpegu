@@ -79,7 +79,6 @@ describe("process helpers", () => {
     )
     assert.isFalse(isClosedByReader(platformError("fromWritable(fd4)", "EIO")))
     assert.isFalse(isClosedByReader(platformError("fromWritable(fd4)")))
-    // Not a platform error: never classified, whatever it looks like.
     assert.isFalse(isClosedByReader({ code: "EPIPE" }))
     assert.isFalse(isClosedByReader(new Error("EPIPE")))
   })

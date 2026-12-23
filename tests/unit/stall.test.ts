@@ -54,7 +54,6 @@ it.live(
       yield* Deferred.await(inputStopping)
       yield* Effect.sleep("50 millis")
       const released = yield* Deferred.isDone(outputReleased)
-      // Unblocks the input finalizer should the run not release the sink.
       yield* Deferred.succeed(outputReleased, undefined)
       assert.isTrue(Exit.isFailure(yield* Fiber.await(runner)))
       assert.isTrue(released)
@@ -99,8 +98,7 @@ it.live("a failing input stops the sink its sibling needs for cleanup", () =>
     const process = yield* spawner.next
     yield* process.awaitWrite(4)
     yield* process.emit(6, "start")
-    // Time out only the observer. Release the blocked finalizer on regression
-    // so the test can still tear down the runner.
+    // Releases the finalizer on a regression, so that the test can end.
     const exit = yield* Fiber.await(runner).pipe(
       Effect.timeout("1 second"),
       Effect.onError(() => Deferred.succeed(sinkReleased, undefined))
@@ -398,7 +396,6 @@ for (const kind of ["failing", "dying"] as const) {
         yield* process.emit(5, "start")
         yield* Deferred.await(busy)
         yield* process.exit(0)
-        // The write fails while the source is already being stopped.
         yield* Deferred.await(stopping)
         yield* Deferred.succeed(failWrite, undefined)
         const exit = yield* Fiber.await(runner).pipe(

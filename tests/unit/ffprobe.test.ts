@@ -33,7 +33,6 @@ const setup = Effect.fnUntraced(function* (options?: FFprobeConfig) {
   return { layer, next: spawner.next }
 })
 
-/** Probe with a process that prints `stdout` and exits with `code`. */
 const probeOutput = (
   stdout: string,
   code = 0,
@@ -348,8 +347,6 @@ describe("FFprobe", () => {
     "decodes a custom service's raw output with the caller schema",
     () =>
       Effect.gen(function* () {
-        // A mock returns raw JSON; the library decodes it, so a mismatch is a
-        // typed ProbeDecodeError rather than a mistyped success or a defect.
         const fixture = { streams: [{ width: 640 }] }
         const mock = Layer.succeed(FFprobe, {
           probe: () => Effect.die("unused"),
@@ -799,7 +796,6 @@ describe("FFprobe", () => {
     "records the exit code of a process terminated on an output failure",
     () =>
       Effect.gen(function* () {
-        // A process handling SIGTERM still exits with a code.
         const spawner = yield* makeFakeSpawner({ killExitCode: 23 })
         const recorder = makeRecordingTracer()
         const fiber = yield* Effect.forkChild(
@@ -825,11 +821,6 @@ describe("FFprobe", () => {
       })
   )
 
-  /**
-   * Probe through a fake spawner whose handles are altered by `alter`,
-   * recording spans. Returns the probe fiber, the spawned process and the
-   * probe span's attributes accessor.
-   */
   const probeWithHandle = Effect.fnUntraced(function* (
     alter: (
       handle: ChildProcessSpawner.ChildProcessHandle
@@ -882,7 +873,6 @@ describe("FFprobe", () => {
 
   it.effect("does not wait for an exit code reported late", () =>
     Effect.gen(function* () {
-      // The spawner reports the process stopped before its exit code is known.
       const { fiber, process, attributes } = yield* probeWithHandle(
         () => ({ exitCode: Effect.never, isRunning: Effect.succeed(false) }),
         { maxOutputBytes: 1 }

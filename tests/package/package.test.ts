@@ -99,9 +99,7 @@ describe("published declarations", () => {
     typecheck("consumer.ts", ["--skipLibCheck"])
   })
 
-  // Duration values must type-check whether or not the consumer's lib
-  // declares Temporal. These checks include the package declarations: with
-  // skipLibCheck, an unresolved Temporal reference would pass silently.
+  // Without `skipLibCheck`, which would hide an unresolved Temporal reference.
   it("accept Effect durations without the Temporal lib", () => {
     typecheck("duration.ts", ["--lib", lib])
   })
@@ -111,7 +109,6 @@ describe("published declarations", () => {
   })
 })
 
-// CI's runtime matrix narrows this to the job's runtime.
 const selected = process.env.FFMPEGU_PACKAGE_RUNTIME
 const runtimes = (["node", "bun"] as const).filter(
   (runtime) => !selected || runtime === selected

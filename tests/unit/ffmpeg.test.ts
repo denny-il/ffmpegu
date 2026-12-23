@@ -52,7 +52,6 @@ const millis = (input: Duration.Input | undefined) =>
     ? undefined
     : Duration.toMillis(Duration.fromInputUnsafe(input))
 
-/** Reasons of a failed exit as `[tag, error | defect]` pairs. */
 const describeCause = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isSuccess(exit)
     ? []
@@ -66,7 +65,6 @@ const describeCause = (exit: Exit.Exit<unknown, unknown>) =>
 
 const bytes = (...values: Array<number>) => new Uint8Array(values)
 
-/** An endless source that records when its finalizer ran. */
 const endless = (finalized: Ref.Ref<boolean>) =>
   Stream.scoped(
     Stream.fromEffect(
@@ -164,7 +162,6 @@ describe("FFmpeg", () => {
 
       const batches = yield* process.batches(4)
       assert.deepStrictEqual(batches, [[a, b], [c]])
-      // The very chunks the source emitted.
       assert.strictEqual(batches[0]![0], a)
       assert.strictEqual(batches[0]![1], b)
       assert.strictEqual(batches[1]![0], c)
@@ -500,8 +497,8 @@ describe("FFmpeg", () => {
         ["Die", inputDefect],
         ["Die", outputDefect]
       ])
-      // The exit stays the primary, typed error. Effect does not recover typed
-      // errors from a cause holding defects, so it is read from the cause.
+      // Effect does not recover a typed error next to a defect, so it is read
+      // from the cause.
       const error = reasons[0]?.[1] as ExitError
       assert.strictEqual(error.stderr, "failed")
     })
@@ -536,7 +533,6 @@ describe("FFmpeg", () => {
         const process = yield* next
         yield* process.emit(5, bytes(1))
         yield* Deferred.await(consuming)
-        // The source fails while being stopped after the exit.
         yield* process.exit(0)
 
         assert.deepStrictEqual(describeCause(yield* Fiber.await(fiber)), [
@@ -792,7 +788,6 @@ describe("FFmpeg", () => {
       const reasons = describeCause(exit)
       assert.strictEqual(reasons.length, 2)
       assert.deepStrictEqual(reasons[1], ["Die", defect])
-      // Read from the cause: Effect does not recover it next to a defect.
       assert.strictEqual(reasons[0]?.[0], "Fail")
       const error = reasons[0]?.[1] as ExitError
       assert.instanceOf(error, ExitError)
@@ -947,7 +942,6 @@ describe("FFmpeg", () => {
 
   describe("cancellation keeps cleanup defects", () => {
     const defect = new Error("cleanup defect")
-    /** Waits for `started`, interrupts the run and checks its cause. */
     const cancel = (
       command: Command<unknown, never>,
       started: Deferred.Deferred<void>,
@@ -1047,7 +1041,6 @@ describe("FFmpeg", () => {
               Effect.andThen(process.exit(0))
             )
         )
-        // The process had already exited; nothing to kill.
         assert.deepStrictEqual(yield* process.kills, [])
       })
     )
@@ -1395,7 +1388,6 @@ describe("FFmpeg", () => {
 })
 
 describe("FFmpeg tracing", () => {
-  // Paths and URLs can carry credentials; none of them may reach the span.
   const command = Command.make({
     inputs: [
       Input.fromFile("https://user:secret@example.com/in.mp4"),
@@ -1590,7 +1582,6 @@ describe("FFmpeg progress", () => {
         yield* process.emit(3, "frame=1\nprogress=continue\n")
         yield* Deferred.await(firstCall)
 
-        // The callback is blocked; media and further progress keep flowing.
         for (let frame = 2; frame <= 50; frame++) {
           yield* process.emit(3, `frame=${frame}\nprogress=continue\n`)
           yield* process.emit(4, bytes(frame))
@@ -1600,7 +1591,6 @@ describe("FFmpeg progress", () => {
         yield* Ref.get(received).pipe(Effect.repeat({ until: (n) => n === 49 }))
         assert.isUndefined(fiber.pollUnsafe())
 
-        // Success waits for the pending (latest) update to be delivered.
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(fiber)
 
@@ -1697,7 +1687,6 @@ describe("FFmpeg progress", () => {
 })
 
 describe("FFmpeg.stream", () => {
-  /** Runs the stream in a fiber, recording the chunks it emits. */
   const consume = <E>(output: Stream.Stream<Uint8Array, E>) =>
     Effect.gen(function* () {
       const received = yield* Ref.make<Array<Array<number>>>([])
@@ -1708,8 +1697,7 @@ describe("FFmpeg.stream", () => {
       )
       return { fiber, received: Ref.get(received) }
     })
-  // The output each test reads; a command's outputs are keyed by identity,
-  // and outputs can be shared between commands.
+  // Outputs are keyed by identity, and can be shared between commands.
   const output = Output.toStream()
 
   it.effect("emits the stream output and ends after a successful exit", () =>
@@ -1748,7 +1736,6 @@ describe("FFmpeg.stream", () => {
       yield* received.pipe(
         Effect.repeat({ until: (chunks) => chunks.length === 2 })
       )
-      // Output EOF alone does not end the stream: the exit decides.
       assert.isUndefined(fiber.pollUnsafe())
 
       yield* process.exit(0)
@@ -1896,8 +1883,6 @@ describe("FFmpeg.stream", () => {
       })
     )
 
-    // The run already ended, but its outcome is still behind a chunk the
-    // consumer holds when it stops.
     const heldAfterRunEnded = Effect.fnUntraced(function* (
       stop: (
         output: Stream.Stream<Uint8Array, unknown>
@@ -1908,7 +1893,6 @@ describe("FFmpeg.stream", () => {
       const release = yield* Deferred.make<void>()
       const command = Command.make({
         inputs: [
-          // Ends, with a dying finalizer, once the consumer holds a chunk.
           Input.fromStream(
             Stream.fromEffect(Deferred.await(held)).pipe(
               Stream.drain,
@@ -1981,8 +1965,7 @@ describe("FFmpeg.stream", () => {
     )
   })
 
-  // Which outputs a command has is only known at run time. A spawn failure
-  // proves that each rejection happened before spawning.
+  // A spawn failure proves that each rejection happened before spawning.
   it.effect(
     "requires the output to be the command's only caller-read output",
     () =>

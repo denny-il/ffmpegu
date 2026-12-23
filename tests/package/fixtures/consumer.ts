@@ -20,7 +20,6 @@ const selected: Effect.Effect<ProjectedProbeResult, unknown, FFprobe> =
   FFprobe.probeWith("input.mp4", { show_entries: "stream=codec_name" })
 void selected
 
-// Types nested in the namespaces resolve through the published declarations.
 const bundle: Options.Options = Options.make({ crf: 23 })
 const codec: Options.VideoCodec = "libx264"
 const scale: Filter.ScaleOptions = { w: 1280, h: -2 }

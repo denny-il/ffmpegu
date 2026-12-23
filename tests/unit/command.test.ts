@@ -252,7 +252,6 @@ describe("Command", () => {
     })
 
     expect(compileError(command).reason._tag).toBe("ForeignReference")
-    // Compiling again must not have registered the foreign input.
     expect(compileError(command).reason._tag).toBe("ForeignReference")
   })
 

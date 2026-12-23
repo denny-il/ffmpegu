@@ -13,9 +13,8 @@ import {
 } from "../../src/errors.ts"
 
 describe("errors", () => {
-  // The message is derived from the other fields rather than encoded, yet
-  // console and Effect logging (both via inspect), JSON log consumers and
-  // native stack output still expect to find it on the error.
+  // The message is derived and not encoded, but consoles, loggers and native
+  // stacks still expect it.
   it.each([
     [
       "CommandError",

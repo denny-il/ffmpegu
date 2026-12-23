@@ -2,13 +2,8 @@ import * as Duration from "effect/Duration"
 import type { Progress } from "../types/index.ts"
 
 /**
- * Keeps the last `limit` bytes written to it, so diagnostics of long or
- * chatty runs stay bounded.
- *
- * The bytes live in a ring buffer: a push copies the chunk in (the producer
- * may reuse its buffer after emitting it) and overwrites the oldest bytes,
- * whatever the number or size of chunks. The buffer grows on demand up to
- * `limit`, so a large limit costs nothing while little is written.
+ * Keeps the last `limit` bytes, in a ring buffer that grows on demand. Chunks
+ * are copied, as the producer may reuse them.
  */
 export class ByteTail {
   #buffer = new Uint8Array(0)
@@ -30,7 +25,6 @@ export class ByteTail {
       return
     }
     this.#reserve(Math.min(this.#size + chunk.length, this.limit))
-    // Shorter than the buffer: wraps at most once.
     const capacity = this.#buffer.length
     const end = (this.#start + this.#size) % capacity
     const head = Math.min(chunk.length, capacity - end)
@@ -38,7 +32,6 @@ export class ByteTail {
     this.#buffer.set(chunk.subarray(head), 0)
     const excess = this.#size + chunk.length - capacity
     if (excess > 0) {
-      // Only once the buffer reached `limit`: the oldest bytes were overwritten.
       this.#truncated = true
       this.#start = (this.#start + excess) % capacity
       this.#size = capacity
@@ -59,11 +52,6 @@ export class ByteTail {
     return bytes
   }
 
-  /**
-   * Grows the buffer to hold at least `capacity` bytes (at most `limit`),
-   * doubling so that growth stays amortized O(1) per byte. The contents are
-   * moved to the start of the new buffer.
-   */
   #reserve(capacity: number) {
     if (capacity <= this.#buffer.length) return
     const buffer = new Uint8Array(
@@ -86,16 +74,13 @@ export class ByteTail {
   }
 }
 
-/** Longest progress line kept; longer lines are discarded. */
 const MAX_LINE_BYTES = 4096
-/** Most distinct keys kept per progress block. */
 const MAX_FIELDS = 256
 const NEWLINE = 0x0a
 
 /**
- * Incremental parser for ffmpeg `-progress` output (`key=value` lines, one
- * block per `progress=` line). Memory stays bounded for arbitrary input:
- * overlong lines and excess keys are dropped, other unknown data is ignored.
+ * Memory stays bounded for any input: overlong lines and excess keys are
+ * dropped.
  */
 export class ProgressParser {
   readonly #line = new Uint8Array(MAX_LINE_BYTES)
@@ -119,7 +104,6 @@ export class ProgressParser {
     return blocks
   }
 
-  /** Parse a trailing line without newline; incomplete blocks are dropped. */
   end(): Progress[] {
     const block = this.#completeLine()
     this.#fields = new Map()
@@ -154,7 +138,6 @@ export class ProgressParser {
       }
       return undefined
     }
-    // The block marker is always kept, even when other keys hit the cap.
     this.#fields.set(key, value)
 
     const fields = this.#fields
@@ -163,11 +146,7 @@ export class ProgressParser {
   }
 }
 
-/**
- * Hand-parsed rather than a Schema: every field is optional and lenient, so
- * a malformed value is dropped instead of failing the block. A Schema would
- * wrap this same per-field logic in getters at about 1.5x the per-block cost.
- */
+/** Not a Schema: a malformed value is dropped rather than failing the block. */
 function toProgress(fields: ReadonlyMap<string, string>): Progress {
   const progress: { -readonly [K in keyof Progress]: Progress[K] } = {
     progress: fields.get("progress") === "end" ? "end" : "continue",
@@ -202,11 +181,7 @@ function number(value: string | undefined): number | undefined {
 
 const INTEGER = /^[+-]?\d+$/
 
-/**
- * Parsed straight from the text with `BigInt`: ffmpeg reports an int64 that
- * can exceed `Number.MAX_SAFE_INTEGER`, and a `Number` round-trip would round
- * it. The regex also rejects inputs `BigInt` would accept (`""`, `0x10`).
- */
+/** An int64, which `Number` would round. */
 function microseconds(
   value: string | undefined
 ): Duration.Duration | undefined {

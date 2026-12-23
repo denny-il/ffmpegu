@@ -226,7 +226,6 @@ it.live("decodes real projected metadata with a caller schema", () =>
     expect(dims.streams).toEqual([{ width: 640, height: 360 }])
     expect(dims.format.duration).toBeGreaterThan(0)
 
-    // The raw document keeps FFprobe's string duration.
     const raw = yield* FFprobe.use((service) =>
       service.probeJson(
         "./assets/video.mp4",

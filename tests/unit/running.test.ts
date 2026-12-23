@@ -33,7 +33,6 @@ const setup = Effect.fnUntraced(function* (fake?: FakeSpawnerOptions) {
   return { layer, next: spawner.next }
 })
 
-/** Runs a scoped program against the layer in a fiber of its own. */
 const fork = <A, E>(
   layer: Layer.Layer<FFmpeg>,
   program: Effect.Effect<A, E, FFmpeg | Scope.Scope>
@@ -43,7 +42,6 @@ const bytes = (...values: Array<number>) => new Uint8Array(values)
 const flat = (chunks: Iterable<Uint8Array>) =>
   [...chunks].flatMap((chunk) => [...chunk])
 
-/** Reasons of a failed exit, interruptions left out. */
 const reasons = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isSuccess(exit)
     ? []
@@ -151,7 +149,6 @@ describe("FFmpeg.start", () => {
         "mp3",
         "pipe:6"
       ])
-      // Interleaved: neither output is read to its end before the other.
       for (let i = 1; i <= 5; i++) {
         yield* process.emit(6, bytes(10 + i))
         yield* process.emit(4, bytes(i))
@@ -159,7 +156,6 @@ describe("FFmpeg.start", () => {
       }
       yield* process.endOutput(4)
       yield* Effect.yieldNow
-      // The end of the descriptor alone does not end the reader.
       assert.isUndefined(fiber.pollUnsafe())
       yield* process.exit(0)
 
@@ -200,7 +196,6 @@ describe("FFmpeg.start", () => {
       const process = yield* next
       yield* process.emit(5, bytes(1))
       yield* process.exit(0)
-      // ffmpeg is done, but the last chunk of mp3 has not been taken yet.
       yield* Effect.sleep("50 millis")
       assert.isFalse(yield* Deferred.isDone(resulted))
 
@@ -341,7 +336,6 @@ describe("FFmpeg.start", () => {
             )
             const result = yield* Effect.forkChild(Effect.exit(running.result))
             yield* Deferred.await(drained)
-            // The reader has taken its last chunk and waits for the outcome.
             yield* Effect.sleep("50 millis")
             yield* Fiber.interrupt(reader)
             yield* Deferred.succeed(release, undefined)
@@ -417,7 +411,6 @@ describe("FFmpeg.start", () => {
       yield* process.emit(4, bytes(7))
       yield* process.exit(0)
 
-      // The misuse fails only its own stream.
       const { second, foreign, chunks } = yield* Fiber.join(fiber)
       for (const error of [second, foreign]) {
         assert.instanceOf(error, CommandError)
@@ -443,13 +436,11 @@ describe("FFmpeg.start", () => {
         ],
         outputs: [ogg]
       })
-      // Leaves the scope once the input runs, reading nothing.
       const fiber = yield* fork(
         layer,
         Effect.andThen(FFmpeg.start(command), Deferred.await(pulled))
       )
       const process = yield* next
-      // An interrupted run reports nothing.
       assert.isTrue(Exit.isSuccess(yield* Fiber.await(fiber)))
       assert.strictEqual((yield* process.kills).length, 1)
       assert.isTrue(yield* Ref.get(finalized))
@@ -490,7 +481,6 @@ describe("FFmpeg.start", () => {
       const fiber = yield* fork(
         layer,
         Effect.flatMap(FFmpeg.start(toFile), (running) =>
-          // Waits for the run to end without reading its outcome.
           Stream.runDrain(running.progress)
         )
       )
@@ -549,7 +539,6 @@ describe("FFmpeg.start", () => {
         assert.strictEqual(scope.state._tag, "Open")
         yield* process.exit(code)
         yield* Effect.exit(running.result)
-        // Nothing of the run is registered in the scope anymore.
         assert.strictEqual(scope.state._tag, "Empty")
       }
       yield* Scope.close(scope, Exit.void)
@@ -640,7 +629,6 @@ describe("running.progress", () => {
       const process = yield* next
       yield* process.emit(3, "frame=1\nprogress=continue\n")
       yield* Deferred.await(firstSeen)
-      // The reader is blocked; ffmpeg keeps running and finishes.
       for (let frame = 2; frame <= 50; frame++) {
         yield* process.emit(3, `frame=${frame}\nprogress=continue\n`)
       }
@@ -661,7 +649,6 @@ describe("running.progress", () => {
         layer,
         Effect.gen(function* () {
           const running = yield* FFmpeg.start(toFile)
-          // An early reader tells when the second update was published.
           yield* Effect.forkChild(
             running.progress.pipe(
               Stream.filter((progress) => progress.frame === 2),

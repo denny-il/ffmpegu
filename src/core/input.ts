@@ -5,15 +5,14 @@ import { Argument } from "./argument.ts"
 import { InvalidStreamIndex, MAX_STREAM_INDEX } from "./references.ts"
 
 /**
- * A file path, URL or ffmpeg pseudo input (e.g. `lavfi` sources), passed to
- * `-i` verbatim, or a byte stream fed to ffmpeg through a dedicated pipe.
+ * Strings are passed to `-i` verbatim: a path, URL or pseudo input such as a
+ * `lavfi` source.
  */
 export type InputSource<E, R> = string | Stream.Stream<Uint8Array, E, R>
 
-/** Any input, regardless of its stream error and requirement types. */
 export type AnyInput = Input<unknown, unknown>
 
-/** FFmpeg's stream type specifier: video, audio, subtitle or data. */
+/** Video, audio, subtitle or data. */
 export type StreamType = "v" | "a" | "s" | "d"
 
 export class StreamTrackReference extends Argument {
@@ -25,13 +24,9 @@ export class StreamTrackReference extends Argument {
     super()
   }
 
-  // Validated when rendered rather than constructed, so that commands report
-  // an invalid index through `compile` like any other invalid argument.
-  // FFmpeg parses the index as a C int: larger values wrap to another stream
-  // and values beyond 1e21 render in exponent notation.
+  // Validated here so that an invalid index fails `compile`. FFmpeg parses it
+  // as a C int, so a larger value would select another stream.
   getArgs(refs: References): string[] {
-    // Read once: a getter could return a valid index to the check and a
-    // different value to the rendered argument.
     const track: unknown = this.index
     if (
       typeof track !== "number" ||
@@ -62,12 +57,7 @@ export class StreamReference extends Argument {
   }
 }
 
-/**
- * Represents an input to an ffmpeg command.
- *
- * Inputs are plain descriptions: stream sources are only run when a command
- * using them runs, and are run again on every run.
- */
+/** A stream source runs each time a command using it runs. */
 export class Input<E = never, R = never> {
   readonly video: StreamReference
   readonly audio: StreamReference
@@ -84,9 +74,6 @@ export class Input<E = never, R = never> {
     this.data = new StreamReference(this, "d")
   }
 
-  /**
-   * Create an input from a file path, URL or pseudo input name.
-   */
   static fromFile(
     filePath: string,
     ...options: ReadonlyArray<Arg | undefined>
@@ -94,9 +81,6 @@ export class Input<E = never, R = never> {
     return new Input(filePath, fromArgs(options))
   }
 
-  /**
-   * Create an input fed from a byte stream.
-   */
   static fromStream<E, R>(
     stream: Stream.Stream<Uint8Array, E, R>,
     ...options: ReadonlyArray<Arg | undefined>

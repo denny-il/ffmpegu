@@ -1,5 +1,4 @@
-// FFmpeg.start against real ffmpeg. Codecs are ffmpeg's built-in ones (FLAC
-// in Ogg, PCM in WAV) so that any build can run them.
+// Uses only ffmpeg's built-in codecs, so that any build can run these.
 import { describe, expect, it } from "@effect/vitest"
 import {
   Cause,
@@ -92,7 +91,6 @@ describe("FFmpeg.start", () => {
 
           expect(magic(oggChunks)).toBe("OggS")
           expect(magic(wavChunks)).toBe("RIFF")
-          // 2 s of 8 kHz 16-bit mono PCM, plus the WAV header.
           expect(total(wavChunks)).toBeGreaterThan(32_000)
           expect(consumed).toBe(32_000)
           expect(progress.at(-1)?.progress).toBe("end")
@@ -116,7 +114,6 @@ describe("FFmpeg.start", () => {
             outputs: [ogg, wav]
           })
         )
-        // progress ends with the run, whatever its outcome.
         const [oggExit, wavExit, resultExit] = yield* Effect.all(
           [
             Effect.exit(Stream.runDrain(running.read(ogg))),
@@ -156,7 +153,6 @@ describe("FFmpeg.start", () => {
             ],
             { concurrency: "unbounded" }
           )
-          // Well below the 5 s SIGKILL escalation.
           expect(performance.now() - started).toBeLessThan(3_000)
           expect(taken.length).toBe(3)
           const error = Exit.isFailure(resultExit)
@@ -184,8 +180,6 @@ describe("FFmpeg.start", () => {
               const running = yield* FFmpeg.start(
                 Command.make({ inputs: [tone(600)], outputs: [pcm] })
               )
-              // Reads some of the output, then leaves the scope with the
-              // reader and ffmpeg still running.
               yield* Effect.forkScoped(Stream.runDrain(running.read(pcm)))
               yield* Stream.runHead(running.progress)
             })

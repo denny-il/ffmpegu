@@ -321,8 +321,6 @@ it.live.each(["hls", "dash"] as const)(
                 target,
                 opts(
                   { "c:v": "libx264", threads: 1, g: 2 },
-                  // A timestamp, a Duration, booleans as 1/0, and joined
-                  // flags, all of which FFmpeg must accept.
                   format === "hls"
                     ? Options.hls({
                         hls_time: Time.timestamp(Duration.millis(200)),

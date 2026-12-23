@@ -3,7 +3,7 @@ import { resolveSecondsOptions } from "../../utils.ts"
 import { format } from "../common.ts"
 import { type ArgValue, make, type Options } from "../core.ts"
 
-/** Arrays are joined with `+`, the separator of FFmpeg's flag options. */
+/** Arrays are joined with `+`. */
 export type MuxerOptionValue = ArgValue | ReadonlyArray<string>
 
 type WithArguments<Known> = {
@@ -11,10 +11,8 @@ type WithArguments<Known> = {
 }
 
 /**
- * A muxer helper whose `Known` keys are FFmpeg's own option names, typed as
- * hints rather than a closed set: any other key passes through as-is. Mirrors
- * `Filter.OpenHelper`, including the plain signature that keeps typed wrappers
- * and `Parameters<typeof helper>` working.
+ * `Known` keys are hints: any other key passes through as a raw value. The
+ * plain signature keeps `Parameters<typeof helper>` working.
  */
 export type OpenMuxerHelper<Known> = {
   <
@@ -28,9 +26,8 @@ export type OpenMuxerHelper<Known> = {
 }
 
 /**
- * `-f <name>` followed by the options in key order. Booleans render `1`/`0`
- * because a bare flag would read the next argument as the value, and time
- * objects are converted to seconds only on `durationKeys`.
+ * Booleans render as `1`/`0`: a bare flag would take the next argument as its
+ * value.
  */
 export const muxerOptions = (
   name: string,

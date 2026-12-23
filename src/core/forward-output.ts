@@ -16,9 +16,6 @@ import {
 import type { CompiledOutputStream } from "./command.ts"
 import { mapStreamErrors } from "./process.ts"
 
-// Reads ffmpeg's output descriptors into caller sinks, functions and readers.
-
-/** A caller-read output: the queue behind its reader. */
 export interface ReadTarget {
   readonly fd: number
   readonly queue: Queue.Queue<Uint8Array, Cause.Done>
@@ -34,9 +31,8 @@ export const makeTarget = (fd: number) =>
   })
 
 /**
- * Run an output descriptor's chunks, read by `forwardToSink`, into a caller
- * sink. A `Sink` may complete before its upstream ends (even within a chunk),
- * so completion is only accepted after the upstream reached its end marker.
+ * A sink may complete before its upstream ends, even within a chunk, so its
+ * completion only counts once `ended` is set.
  */
 export const drainOutput = (
   { fd, sink }: CompiledOutputStream<unknown, unknown>,
@@ -56,10 +52,10 @@ export const drainOutput = (
       )
     )
     if (typeof sink === "function") {
-      // The function's stream has no error type, so a failed descriptor fails
-      // the run instead, and the supervisor interrupts the function. Racing the
-      // function here would drop its cleanup defects, and keep the failure from
-      // the supervisor until its finalizers are done.
+      // The function's stream has no error type, so a failure goes to the
+      // supervisor, which interrupts the function. Racing the function here
+      // would drop its cleanup defects and delay the failure until its
+      // finalizers are done.
       const abort = (cause: Cause.Cause<PipeError | OutputError>) =>
         Stream.drain(
           Stream.fromEffect(
@@ -67,7 +63,7 @@ export const drainOutput = (
           )
         )
       // A second read, e.g. by a retry, would miss the bytes already taken and
-      // could still end cleanly, so it fails the run as well.
+      // could still end cleanly.
       let claimed = false
       const bytes = Stream.suspend(() => {
         if (claimed) {
@@ -80,7 +76,7 @@ export const drainOutput = (
       })
       yield* sink(bytes)
     } else {
-      // Told when the sink pulls the failure, before the sink's finalizers.
+      // Reported before the sink's finalizers run.
       yield* Stream.run(
         Stream.tapCause(upstream, (cause) =>
           Deferred.failCause(taskFailed, cause)
@@ -94,14 +90,9 @@ export const drainOutput = (
   })
 
 /**
- * Read an output descriptor into a queue, one chunk at a time: the queue
- * behind a caller's reader, or the one a sink reads from.
- *
- * Once the run is abandoned (cancelled, a consumer stopped, or the run
- * failed) chunks are discarded instead of interrupting the reader: a pipe
- * nobody reads stays full, and ffmpeg blocked writing to it does not act on
- * SIGTERM, so termination would wait out `forceKillAfter`. Draining unblocks
- * it.
+ * Once the run is abandoned, chunks are discarded rather than left unread:
+ * ffmpeg blocked on a full pipe does not act on SIGTERM, so stopping it would
+ * wait out `forceKillAfter`.
  */
 const forwardOutput = (
   handle: ChildProcessHandle,
@@ -113,8 +104,7 @@ const forwardOutput = (
     mapStreamErrors(
       (cause) => new PipeError({ fd, direction: "output", cause })
     ),
-    // Once draining, nothing is offered anymore: a later chunk reaching the
-    // consumer after discarded ones would leave a gap in its output.
+    // A chunk offered after discarded ones would leave a gap.
     Stream.runForEach((chunk) =>
       Effect.flatMap(Deferred.isDone(draining), (done) =>
         done
@@ -127,11 +117,6 @@ const forwardOutput = (
     )
   )
 
-/**
- * `forwardOutput` for a caller-read output. The queue is ended only once
- * ffmpeg exited with code 0, and the output completes once the reader took
- * everything; a run that fails or is abandoned settles it instead.
- */
 export const forwardToReader = (
   handle: ChildProcessHandle,
   { fd, queue, ended }: ReadTarget,
@@ -145,16 +130,9 @@ export const forwardToReader = (
   )
 
 /**
- * `forwardOutput` for a sink output, which sees the end of the descriptor or
- * the reader's failure through the queue. Once draining, chunks may have been
- * discarded, so the queue is not ended: the sink must not complete on a cut
- * output, it is interrupted instead.
- *
- * A failure is reported by the sink once it takes it from the queue; failing
- * right away would make the supervisor interrupt a sink still busy with a
- * chunk, which would then not observe it. The forwarder still fails with it
- * after its sink stopped (the same error, reported once), so that it is
- * kept should the sink have stopped before taking it.
+ * A failure goes through the queue, so that the sink finishes the chunk it is
+ * busy with. Once draining, the queue is not ended: a sink must not complete on
+ * a cut output.
  */
 export const forwardToSink = (
   handle: ChildProcessHandle,
@@ -171,9 +149,8 @@ export const forwardToSink = (
           )
         : Queue.failCause(queue, exit.cause)
     ),
-    // Failed from a finalizer, so also when the wait is interrupted: a sink
-    // stopped while still busy never took the failure. Finalizers have no
-    // typed error channel; the cause is merged into the forwarder's exit.
+    // Failing from a finalizer keeps the failure even if the sink was stopped
+    // before taking it.
     Effect.catchCause((cause) =>
       Fiber.await(sink).pipe(
         Effect.ensuring(Effect.failCause(cause) as Effect.Effect<never>)

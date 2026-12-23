@@ -1,9 +1,6 @@
 import type { References } from "../types/index.ts"
 
-/**
- * Standalone resolver for rendering builders outside a command: unknown refs
- * get the next free index on first use. Commands never use this resolver.
- */
+/** For rendering builders outside a command; commands never use it. */
 export class StandaloneReferences implements References {
   #refs: Map<object, number> = new Map()
 
@@ -29,34 +26,22 @@ export class StandaloneReferences implements References {
   }
 }
 
-/** @internal Thrown by {@link CommandReferences} for refs outside the command. */
 export class ForeignReference extends Error {
   constructor(readonly ref: object) {
     super("Reference does not belong to the command")
   }
 }
 
-// Original messages, keyed by error. `message` is public and mutable, and
-// custom builders may annotate it with user data before rethrowing, so
-// compilers read this snapshot instead.
+// Custom builders may change `message` or add user data before rethrowing, so
+// compilers read this copy.
 const invalidStreamIndexDetails = new WeakMap<object, string>()
 
-/**
- * @internal Largest stream index FFmpeg can address: it parses the index as a
- * C int, so larger values wrap to another stream.
- */
+/** FFmpeg parses the index as a C int; larger values wrap to another stream. */
 export const MAX_STREAM_INDEX = 2_147_483_647
 
-/**
- * @internal Thrown when a track index cannot be rendered. Compilers include
- * only this library-owned message in `CommandError.message`; messages thrown
- * by custom builders may carry user data and stay in `cause`.
- */
 export class InvalidStreamIndex extends RangeError {
   constructor(got: unknown) {
-    // The message is built here from the rejected value, never taken from a
-    // caller: untyped callers may pass any value, and a recovered constructor
-    // could otherwise be handed arbitrary text. Only numbers are rendered.
+    // Untyped callers may pass anything, so only numbers are rendered.
     const message = `Stream index must be an integer from 0 to ${MAX_STREAM_INDEX}, got: ${
       typeof got === "number" ? got : typeof got
     }`
@@ -66,9 +51,8 @@ export class InvalidStreamIndex extends RangeError {
 }
 
 /**
- * @internal The detail compilers may add to `CommandError.message`. A
- * `WeakMap` lookup never reads properties or triggers proxy traps, so a
- * tampered cause cannot throw out of `compile`.
+ * A `WeakMap` lookup triggers no getters or proxy traps, so a tampered cause
+ * cannot throw out of `compile`.
  */
 export const invalidStreamIndexDetail = (cause: unknown): string | undefined =>
   typeof cause === "object" && cause !== null
@@ -76,9 +60,8 @@ export const invalidStreamIndexDetail = (cause: unknown): string | undefined =>
     : undefined
 
 /**
- * @internal Command-scoped resolver: only the command's own inputs resolve.
- * Builders render synchronously through `getArgs`, so a foreign reference can
- * only be reported by throwing; `Command.compile` converts it.
+ * Throws for foreign references, as `getArgs` has no other way to report them;
+ * `Command.compile` converts the error.
  */
 export class CommandReferences implements References {
   constructor(private readonly refs: ReadonlyMap<object, number>) {}

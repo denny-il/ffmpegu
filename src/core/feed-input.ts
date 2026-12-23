@@ -18,34 +18,15 @@ import {
   uniqueReasons
 } from "./process.ts"
 
-// Writes caller streams into ffmpeg's input descriptors.
-
 /**
- * Write a caller stream into an input descriptor.
+ * Writes a caller stream into an input descriptor. The producer fiber runs the
+ * caller's stream and the consumer fiber owns the descriptor, which keeps
+ * caller errors apart from pipe errors. The producer is stopped by plain
+ * interruption: `Stream.interruptWhen` would drop defects of the source's
+ * finalizers.
  *
- * The source and the descriptor run in separate fibers joined by a queue
- * holding one of the source's batches:
- * - the producer runs the caller stream into the queue; it is only ever
- *   stopped by plain fiber interruption, which keeps defects raised by the
- *   source's finalizers in its exit (`Stream.interruptWhen` would drop them);
- * - the consumer writes the queue into the library-owned sink, so only sink
- *   failures are classified and caller errors never pass through it. Ending
- *   the queue ends the descriptor, so a process blocked on reading sees EOF.
- *
- * Batches (the arrays of chunks a stream emits per pull) are handed over
- * whole: nothing is copied, and the sink writes a batch at once rather than
- * paying per-chunk Effect work. Backpressure is bounded in batches
- * accordingly: the source runs at most three of its batches ahead of the
- * descriptor (one being written, one queued, one waiting for room). A batch
- * is written after it is emitted, so until the run settles the source must
- * not mutate or reuse it; producers with reusable buffers copy before emitting.
- *
- * Closing stops the producer and ends the queue; the consumer then flushes
- * what was queued and ends the descriptor, which completes once the end is
- * flushed, the pipe breaks or ffmpeg has exited. The reader closing its end is
- * not an error by itself: the exit code decides the outcome. All waiting is
- * interruptible; collecting and combining the fibers' exits is not, so every
- * failure and cleanup defect is reported.
+ * Batches are handed over without copying, so a source must not reuse a buffer
+ * it emitted.
  */
 export const feedInput = (
   handle: ChildProcessHandle,
@@ -59,8 +40,8 @@ export const feedInput = (
         Arr.NonEmptyReadonlyArray<Uint8Array>,
         Cause.Done
       >(1)
-      // Started immediately so that a source is always running (and owns its
-      // resources) by the time the feeder can be stopped.
+      // Started immediately, so that the source owns its resources before the
+      // feeder can be stopped.
       const producer = yield* Effect.forkChild(
         Effect.interruptible(
           Stream.runForEachArray(source, (batch) =>
@@ -77,7 +58,6 @@ export const feedInput = (
       const consumer = yield* Effect.forkChild(
         Effect.interruptible(
           Stream.run(
-            // Each queued batch is emitted as one array.
             Stream.fromChannel(Channel.fromQueue(queue)),
             handle.getInputFd(fd).pipe(
               Sink.catchCause((cause) =>
@@ -95,9 +75,9 @@ export const feedInput = (
               )
             )
           ).pipe(
-            // Told here, whatever the feeder waits for: it reports a failure
-            // only once the source's finalizers are done, which may need the
-            // supervisor to stop another task.
+            // Reported here and not by the feeder, which first waits for the
+            // source's finalizers; those may need the supervisor to stop
+            // another task.
             Effect.onExit((exit) => {
               const reasons = consumerReasons(exit)
               return reasons.length === 0
@@ -144,7 +124,6 @@ export const feedInput = (
       )
 
       if (Exit.isFailure(waited)) {
-        // The feeder itself was interrupted (run cancelled, sibling failed).
         return yield* done(
           waited.cause.reasons,
           yield* settle(producer),
@@ -153,25 +132,19 @@ export const feedInput = (
       }
       switch (waited.value) {
         case "written":
-          // Source ended and everything was written, or the descriptor
-          // failed or was closed by the reader.
           return yield* done(
             [],
             yield* settle(producer),
             yield* Fiber.await(consumer)
           )
         case "failed": {
-          // All reasons: a source interrupting itself interrupts the run.
           const producerExit = yield* Fiber.await(producer)
           const selfInterrupted =
             Exit.isFailure(producerExit) &&
             Cause.hasInterruptsOnly(producerExit.cause)
-          // Releasing the descriptor can give ffmpeg EOF (the platform
-          // destroys it when the consumer is interrupted). The supervisor is
-          // told first: ffmpeg may fail on the cut input, and that exit would
-          // be reported instead of the interruption (see `failureReasons`).
+          // Told before the descriptor is released: ffmpeg may then fail on the
+          // cut input, and its exit would hide the interruption.
           if (selfInterrupted) {
-            // Interruptions only, so no typed error.
             yield* Deferred.failCause(
               taskFailed,
               producerExit.cause as Cause.Cause<never>
@@ -200,5 +173,4 @@ export const feedInput = (
     })
   )
 
-/** Private marker; caller errors can never be instances of it. */
 class InputClosed {}

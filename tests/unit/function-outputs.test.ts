@@ -25,7 +25,6 @@ interface Log {
 }
 const makeLog = (): Log => ({ bytes: 0, exit: undefined, interrupted: false })
 
-/** A function output recording what it read and how it ended. */
 const consumer =
   (log: Log, started?: Deferred.Deferred<void>) =>
   (bytes: Stream.Stream<Uint8Array>) =>
@@ -77,7 +76,6 @@ describe("function outputs", () => {
       )
       assert.strictEqual(log.bytes, 3)
       assert.isTrue(log.interrupted)
-      // Interrupted, never ended: its stream did not see a clean end.
       assert.isTrue(
         log.exit !== undefined &&
           Exit.isFailure(log.exit) &&
@@ -96,7 +94,6 @@ describe("function outputs", () => {
       yield* process.emit(4, "abc")
       yield* process.endOutput(4)
       yield* Effect.sleep("50 millis")
-      // The descriptor ended, but the exit code is not known yet.
       assert.isUndefined(log.exit)
       yield* process.exit(0)
       yield* Fiber.join(fiber)
@@ -199,7 +196,6 @@ describe("function outputs", () => {
       const error = yield* Fiber.join(fiber).pipe(Effect.flip)
       assert.instanceOf(error, OutputError)
       assert.strictEqual(error.reason._tag, "StreamReadTwice")
-      // The second attempt never received the truncated rest.
       assert.deepStrictEqual(uploads, [3, 0])
     })
   )

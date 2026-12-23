@@ -4,20 +4,16 @@
 	"categories": {
 		"correctness": "error"
 	},
-	// Type-aware rules run through tsrs-lint, which oxlint picks up from the
-	// installed tsrs package.
+	// Runs through tsrs-lint, from the installed tsrs package.
 	"options": {
 		"typeAware": true
 	},
 	"rules": {
-		// The public API re-exports static factories (`Options.create`,
-		// `Command.make`) as plain functions, and none of them use `this`.
+		// No static factory uses `this`, so they can be passed as functions.
 		"typescript/unbound-method": ["error", { "ignoreStatic": true }]
 	},
 	"overrides": [
 		{
-			// Tests mark values as used with `void value` and interpolate
-			// sources and argv into failure messages only.
 			"files": ["tests/**"],
 			"rules": {
 				"typescript/no-meaningless-void-operator": "off",
@@ -26,8 +22,7 @@
 			}
 		},
 		{
-			// Type tests are compiled but never run, and some lines exist only
-			// to trigger an expected type error.
+			// Compiled but never run.
 			"files": ["tests/types/**"],
 			"rules": {
 				"typescript/no-floating-promises": "off",
