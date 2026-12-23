@@ -175,9 +175,9 @@ const NANOS_PER_UNIT = {
 // as zero, sums the parts of a tuple or object (so parts of opposite sign, or
 // infinite ones, can cancel out) and rounds tiny values to zero. So no part
 // may be negative or NaN, checked before normalisation; the number `-0`
-// counts as zero. The parts of a tuple or object must also total at most a safe integer of
-// nanoseconds (about 104 days), so that whole-unit parts sum exactly and a
-// small part is not lost to a huge one. Single values are not summed, so
+// counts as zero. The parts of a tuple or object must also total at most a safe
+// integer of nanoseconds (about 104 days), so that whole-unit parts sum exactly
+// and a small part is not lost to a huge one. Single values are not summed, so
 // `"Infinity"` stays allowed.
 const isSafeInput = (input: Duration.Input): boolean => {
   switch (typeof input) {

@@ -15,7 +15,6 @@
 		"rewriteRelativeImportExtensions": true,
 		"allowImportingTsExtensions": true,
 		"verbatimModuleSyntax": true,
-		"noImplicitAny": false,
 		"declaration": false,
 
 		// Best practices

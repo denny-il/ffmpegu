@@ -42,16 +42,16 @@ export class ForeignReference extends Error {
 const invalidStreamIndexDetails = new WeakMap<object, string>()
 
 /**
- * @internal Thrown when a track index cannot be rendered. Compilers include
- * only this library-owned message in `CommandError.message`; messages thrown
- * by custom builders may carry user data and stay in `cause`.
- */
-/**
  * @internal Largest stream index FFmpeg can address: it parses the index as a
  * C int, so larger values wrap to another stream.
  */
 export const MAX_STREAM_INDEX = 2_147_483_647
 
+/**
+ * @internal Thrown when a track index cannot be rendered. Compilers include
+ * only this library-owned message in `CommandError.message`; messages thrown
+ * by custom builders may carry user data and stay in `cause`.
+ */
 export class InvalidStreamIndex extends RangeError {
   constructor(got: unknown) {
     // The message is built here from the rejected value, never taken from a
