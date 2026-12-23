@@ -1,6 +1,7 @@
 import { Argument } from "../core/argument.ts"
 import {
   type DurationValue,
+  secondsNumber,
   type TimeObject,
   timestampArgument
 } from "../utils.ts"
@@ -23,7 +24,9 @@ const resolveTime = (value: TimeValue): ArgValue =>
     ? value
     : typeof value === "object"
       ? timestampArgument(value)
-      : value
+      : typeof value === "number"
+        ? secondsNumber(value)
+        : value
 
 export type Format =
   | "mp4"

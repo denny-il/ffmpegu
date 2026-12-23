@@ -75,6 +75,33 @@ describe("time adapters", () => {
     ).toEqual(["-ss", "-00:00:01.500", "-to", "61.5"])
   })
 
+  it.each([
+    [{ seconds: 1.001 }, "00:00:01.001"],
+    [{ seconds: -1.001 }, "-00:00:01.001"],
+    [{ hours: 1, seconds: 8.065 }, "01:00:08.065"],
+    // Real sub-millisecond parts are still truncated, not rounded.
+    [{ milliseconds: 0.9999 }, "00:00:00.000"],
+    [{ seconds: 1.0009999 }, "00:00:01.000"]
+  ])("should render %o without losing a millisecond", (object, expected) => {
+    expect(Options.startTime(object).getArgs(refs)).toEqual(["-ss", expected])
+  })
+
+  it("should render tiny numbers of seconds without an exponent", () => {
+    const tiny = 0.1 + 0.2 - 0.3
+    expect(Options.startTime(tiny).getArgs(refs)).toEqual(["-ss", "0"])
+    expect(Options.duration(-6e-7).getArgs(refs)).toEqual(["-t", "0"])
+    expect(Options.to(0.000001).getArgs(refs)).toEqual(["-to", "0.000001"])
+    expect(Options.hls({ hls_time: tiny }).getArgs(refs)).toEqual([
+      "-f",
+      "hls",
+      "-hls_time",
+      "0"
+    ])
+    expect(Filter.atrim({ start: tiny }).getArgs(refs)).toEqual([
+      "atrim=start=0"
+    ])
+  })
+
   it("should not change after the time object is mutated", () => {
     const object = { seconds: 1 }
     const value = Time.seconds(object)

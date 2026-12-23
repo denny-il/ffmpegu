@@ -82,19 +82,35 @@ export const isDurationValue = (value: unknown): value is DurationValue =>
   value !== null &&
   (isTemporalDuration(value) || isEffectDuration(value))
 
+/**
+ * A number of seconds. FFmpeg's time parser rejects the exponent notation
+ * JavaScript uses below 1e-6, so values below its microsecond precision are
+ * truncated, like finer parts of a duration.
+ */
+export const secondsNumber = (value: number): number =>
+  Math.abs(value) < 1e-6 ? 0 : value
+
 type ResolvedTimeOptions<T, K extends keyof T> = {
   [P in keyof T]: P extends K
     ? Exclude<T[P], TimeObject | DurationValue> | Argument
     : T[P]
 }
 
-const timeObjectToMilliseconds = (t: TimeObject): number =>
-  Math.trunc(
+const timeObjectToMilliseconds = (t: TimeObject): number => {
+  const total =
     (t.hours ?? 0) * MS_IN_HOUR +
-      (t.minutes ?? 0) * MS_IN_MINUTE +
-      (t.seconds ?? 0) * MS_IN_SECOND +
-      (t.milliseconds ?? 0)
+    (t.minutes ?? 0) * MS_IN_MINUTE +
+    (t.seconds ?? 0) * MS_IN_SECOND +
+    (t.milliseconds ?? 0)
+  // Floating point can land just below a whole millisecond (1.001 * 1000 is
+  // 1000.9999999999999), which truncation alone would turn into the one before.
+  const nearest = Math.round(total)
+  return Math.trunc(
+    Math.abs(total - nearest) <= Math.abs(total) * Number.EPSILON
+      ? nearest
+      : total
   )
+}
 
 // FFmpeg parses a time's magnitude into an int64 before applying the sign,
 // so -2^63 µs is out of range as well.
@@ -232,6 +248,8 @@ export const resolveSecondsOptions = <
     // and muxer durations such as hls_time take seconds as well.
     if (isDurationValue(value) || isTimeObject(value)) {
       resolved[key] = secondsArgument(value) as ResolvedTimeOptions<T, K>[K]
+    } else if (typeof value === "number") {
+      resolved[key] = secondsNumber(value) as ResolvedTimeOptions<T, K>[K]
     }
   }
 
