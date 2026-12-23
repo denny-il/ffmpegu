@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import {
   Command,
   ExitError,
@@ -119,6 +119,52 @@ describe("function outputs", () => {
       assert.isTrue(log.interrupted)
     })
   )
+
+  for (const cause of ["interruption", "exit code", "pipe failure"] as const) {
+    it.effect(`keep the defect of their cleanup after ${cause}`, () =>
+      Effect.gen(function* () {
+        const { ffmpeg, next } = yield* setup()
+        const started = yield* Deferred.make<void>()
+        const defect = new Error("cleanup defect")
+        const output = Output.toStream(
+          (bytes) =>
+            Stream.runForEach(bytes, () =>
+              Deferred.succeed(started, undefined)
+            ).pipe(Effect.ensuring(Effect.die(defect))),
+          { f: "ogg" }
+        )
+        const fiber = yield* Effect.forkChild(
+          ffmpeg.run(
+            Command.make({
+              inputs: [Input.fromFile("in.mp4")],
+              outputs: [output]
+            })
+          )
+        )
+        const process = yield* next
+        yield* process.emit(4, "abc")
+        yield* Deferred.await(started)
+        if (cause === "interruption") yield* Fiber.interrupt(fiber)
+        else if (cause === "exit code") yield* process.exit(1)
+        else yield* process.failOutput(4)
+
+        const exit = yield* Fiber.await(fiber)
+        const all = Exit.isFailure(exit) ? exit.cause.reasons : []
+        assert.strictEqual(
+          all.some(Cause.isInterruptReason),
+          cause === "interruption"
+        )
+        // How often an interruption is listed depends on the Effect version.
+        const reasons = all.filter((reason) => !Cause.isInterruptReason(reason))
+        assert.deepStrictEqual(
+          reasons.map((reason) => reason._tag),
+          cause === "interruption" ? ["Die"] : ["Fail", "Die"]
+        )
+        const last = reasons.at(-1)
+        assert.isTrue(last?._tag === "Die" && last.defect === defect)
+      })
+    )
+  }
 
   it.effect("run next to the output FFmpeg.stream reads", () =>
     Effect.gen(function* () {

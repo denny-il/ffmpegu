@@ -9,8 +9,8 @@ import {
   Sink,
   Stream
 } from "effect"
-import { Command, FFmpeg, Input, Output } from "../../src/index.ts"
-import { makeFakeSpawner } from "./fake-spawner.ts"
+import { Command, FFmpeg, Input, Output, PipeError } from "../../src/index.ts"
+import { makeFakeSpawner, platformError } from "./fake-spawner.ts"
 
 // Sinks no longer end by themselves when ffmpeg fails, so the run stops the
 // inputs and the sinks together.
@@ -264,4 +264,190 @@ it.live(
       assert.deepStrictEqual(yield* process.kills, [])
       assert.isTrue(yield* process.released)
     })
+)
+
+for (const broken of ["sink", "output function", "input"] as const) {
+  it.live(
+    `a broken ${broken} pipe stops the task its own cleanup waits for`,
+    () =>
+      Effect.gen(function* () {
+        const spawner = yield* makeFakeSpawner()
+        const busy = yield* Deferred.make<void>()
+        const inputReleased = yield* Deferred.make<void>()
+        const outputReleased = yield* Deferred.make<void>()
+        const more = yield* Deferred.make<void>()
+        // The task with the broken pipe waits for the other one's release.
+        const [inputCleanup, outputCleanup] =
+          broken === "input"
+            ? [
+                Deferred.await(outputReleased),
+                Deferred.succeed(outputReleased, undefined)
+              ]
+            : [
+                Deferred.succeed(inputReleased, undefined),
+                Deferred.await(inputReleased)
+              ]
+        const source = Stream.make(new Uint8Array([1])).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.as(Deferred.await(more), new Uint8Array([2]))
+            )
+          ),
+          Stream.concat(Stream.never),
+          Stream.ensuring(inputCleanup)
+        )
+        const markBusy = () => Deferred.succeed(busy, undefined)
+        const output =
+          broken === "output function"
+            ? Output.toStream((bytes) =>
+                Stream.runForEach(bytes, markBusy).pipe(
+                  Effect.ensuring(outputCleanup)
+                )
+              )
+            : Output.toSink(
+                Sink.forEach(markBusy).pipe(Sink.ensuring(outputCleanup))
+              )
+        const runner = yield* Effect.forkChild(
+          FFmpeg.run(
+            Command.make({
+              inputs: [Input.fromStream(source)],
+              outputs: [output]
+            })
+          ).pipe(
+            Effect.provide(FFmpeg.layer().pipe(Layer.provide(spawner.layer)))
+          )
+        )
+        const process = yield* spawner.next
+        yield* process.awaitWrite(4)
+        yield* process.emit(5, "start")
+        yield* Deferred.await(busy)
+        if (broken === "input") {
+          yield* process.closeInput(4, "EIO")
+          yield* Deferred.succeed(more, undefined)
+        } else yield* process.failOutput(5)
+        const exit = yield* Fiber.await(runner).pipe(
+          Effect.timeout("1 second"),
+          Effect.onError(() =>
+            Effect.all([
+              Deferred.succeed(inputReleased, undefined),
+              Deferred.succeed(outputReleased, undefined)
+            ])
+          )
+        )
+        const error = Result.getOrThrow(Exit.findError(exit))
+        assert.instanceOf(error, PipeError)
+        assert.strictEqual(error.fd, broken === "input" ? 4 : 5)
+        assert.strictEqual((yield* process.kills).length, 1)
+      })
+  )
+}
+
+for (const kind of ["failing", "dying"] as const) {
+  it.live(
+    `an input pipe ${kind} after exit code zero stops the other tasks`,
+    () =>
+      Effect.gen(function* () {
+        const defect = new Error("bug in the pipe")
+        const writing = yield* Deferred.make<void>()
+        const failWrite = yield* Deferred.make<void>()
+        const stopping = yield* Deferred.make<void>()
+        const busy = yield* Deferred.make<void>()
+        const released = yield* Deferred.make<void>()
+        const spawner = yield* makeFakeSpawner({
+          inputSink: () =>
+            Sink.forEach(() =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(failWrite)),
+                Effect.andThen(
+                  kind === "failing"
+                    ? Effect.fail(platformError("write", "EIO"))
+                    : Effect.die(defect)
+                )
+              )
+            )
+        })
+        const command = Command.make({
+          inputs: [
+            Input.fromStream(
+              Stream.make(new Uint8Array([1])).pipe(
+                Stream.concat(Stream.never),
+                Stream.ensuring(
+                  Effect.andThen(
+                    Deferred.succeed(stopping, undefined),
+                    Deferred.await(released)
+                  )
+                )
+              )
+            )
+          ],
+          outputs: [
+            Output.toSink(
+              Sink.forEach(() =>
+                Effect.andThen(Deferred.succeed(busy, undefined), Effect.never)
+              ).pipe(Sink.ensuring(Deferred.succeed(released, undefined)))
+            )
+          ]
+        })
+        const runner = yield* Effect.forkChild(
+          FFmpeg.run(command).pipe(
+            Effect.provide(FFmpeg.layer().pipe(Layer.provide(spawner.layer)))
+          )
+        )
+        const process = yield* spawner.next
+        yield* Deferred.await(writing)
+        yield* process.emit(5, "start")
+        yield* Deferred.await(busy)
+        yield* process.exit(0)
+        // The write fails while the source is already being stopped.
+        yield* Deferred.await(stopping)
+        yield* Deferred.succeed(failWrite, undefined)
+        const exit = yield* Fiber.await(runner).pipe(
+          Effect.timeout("1 second"),
+          Effect.onError(() => Deferred.succeed(released, undefined))
+        )
+        if (kind === "failing") {
+          assert.instanceOf(Result.getOrThrow(Exit.findError(exit)), PipeError)
+        } else {
+          assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect)
+        }
+      })
+  )
+}
+
+it.live("a broken progress pipe stops the task a busy callback waits for", () =>
+  Effect.gen(function* () {
+    const spawner = yield* makeFakeSpawner()
+    const busy = yield* Deferred.make<void>()
+    const released = yield* Deferred.make<void>()
+    const command = Command.make({
+      inputs: [
+        Input.fromStream(
+          Stream.never.pipe(
+            Stream.ensuring(Deferred.succeed(released, undefined))
+          )
+        )
+      ],
+      outputs: [Output.toFile("out.mp4")]
+    })
+    const runner = yield* Effect.forkChild(
+      FFmpeg.run(command, {
+        onProgress: () =>
+          Deferred.succeed(busy, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(Deferred.await(released))
+          )
+      }).pipe(Effect.provide(FFmpeg.layer().pipe(Layer.provide(spawner.layer))))
+    )
+    const process = yield* spawner.next
+    yield* process.emit(3, "progress=continue\n")
+    yield* Deferred.await(busy)
+    yield* process.failOutput(3)
+    const exit = yield* Fiber.await(runner).pipe(
+      Effect.timeout("1 second"),
+      Effect.onError(() => Deferred.succeed(released, undefined))
+    )
+    const error = Result.getOrThrow(Exit.findError(exit))
+    assert.instanceOf(error, PipeError)
+    assert.strictEqual(error.fd, 3)
+  })
 )

@@ -363,7 +363,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
     for (const { fd, output } of compiled.readOutputs) {
       targets.set(output, yield* makeTarget(fd))
     }
-    const readerStopped = yield* Deferred.make<never, OutputError>()
+    const taskFailed = yield* Deferred.make<never, PipeError | OutputError>()
     const spawned = yield* Deferred.make<void>()
     const observed = yield* Ref.make(false)
 
@@ -375,7 +375,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
           return PubSub.publish(progress, { latest, end: false })
         }),
       targets: [...targets.values()],
-      readerStopped,
+      taskFailed,
       spawned
     }).pipe(
       Effect.withSpan("ffmpegu/FFmpeg.start", {
@@ -452,7 +452,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
                 settled
                   ? Effect.void
                   : Deferred.fail(
-                      readerStopped,
+                      taskFailed,
                       new OutputError({
                         reason: new ReaderStoppedEarly({ fd: target.fd })
                       })
@@ -604,8 +604,15 @@ interface Channels {
     | ((progress: Progress) => Effect.Effect<unknown, unknown, unknown>)
     | undefined
   readonly targets: ReadonlyArray<ReadTarget>
-  /** Failed by a `running.read` reader that stopped before its end. */
-  readonly readerStopped?: Deferred.Deferred<never, OutputError> | undefined
+  /**
+   * Failed by a task that has to be stopped by the supervisor: a descriptor
+   * failed, a source interrupted itself, or a `running.read` reader stopped
+   * before its end. Watched directly because the task's own exit waits for
+   * caller finalizers, which may in turn wait for another task to be stopped.
+   */
+  readonly taskFailed?:
+    | Deferred.Deferred<never, PipeError | OutputError>
+    | undefined
   /** Completed once ffmpeg has been spawned. */
   readonly spawned?: Deferred.Deferred<void> | undefined
 }
@@ -614,7 +621,7 @@ const execute = (
   spawner: ChildProcessSpawner["Service"],
   settings: Settings,
   compiled: CompiledCommand<unknown, unknown>,
-  { onProgress, targets, readerStopped, spawned }: Channels
+  { onProgress, targets, taskFailed: externalFailure, spawned }: Channels
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -660,10 +667,10 @@ const execute = (
       if (spawned) yield* Deferred.succeed(spawned, undefined)
 
       const stderr = new ByteTail(settings.stderrTailBytes)
+      const taskFailed =
+        externalFailure ??
+        (yield* Deferred.make<never, PipeError | OutputError>())
       const closeInputs = yield* Deferred.make<void>()
-      // Failed by a feeder whose source interrupted itself, before it releases
-      // the descriptor (see `feedInput`).
-      const sourceInterrupted = yield* Deferred.make<never>()
       const draining = yield* Deferred.make<void>()
       // Completed once ffmpeg exited with code 0: no consumer sees the end of
       // an output before.
@@ -678,9 +685,7 @@ const execute = (
       const inputFibers = yield* Effect.forEach(
         compiled.inputStreams,
         (input) =>
-          Effect.forkScoped(
-            feedInput(handle, input, closeInputs, sourceInterrupted)
-          )
+          Effect.forkScoped(feedInput(handle, input, closeInputs, taskFailed))
       )
       // Each output has a queue so its forwarder can keep draining the
       // descriptor when its consumer is interrupted.
@@ -691,7 +696,7 @@ const execute = (
             PipeError | Cause.Done
           >(1)
           const fiber = yield* Effect.forkScoped(
-            drainOutput(output, queue, succeeded)
+            drainOutput(output, queue, succeeded, taskFailed)
           )
           return { fd: output.fd, queue, fiber }
         })
@@ -701,7 +706,9 @@ const execute = (
       )
       if (onProgress) {
         pumpFibers.push(
-          yield* Effect.forkScoped(deliverProgress(handle, onProgress))
+          yield* Effect.forkScoped(
+            deliverProgress(handle, onProgress, taskFailed)
+          )
         )
       }
       // One fiber per descriptor: interrupting a reader stops it from reading,
@@ -815,21 +822,14 @@ const execute = (
         )
       })
 
-      // A reader stopping fails the run, but its forwarder keeps draining
-      // the descriptor until the run is abandoned, so it is watched here.
-      const stoppedReader = readerStopped
-        ? Deferred.await(readerStopped)
-        : Effect.never
+      const failedTask = Deferred.await(taskFailed)
       // Joining observes each failure immediately without interrupting peers.
       // Even when all tasks succeed we must wait for the process exit.
       const joined = Fiber.joinAll(fibers)
       const raced = yield* Effect.exit(
         Effect.raceFirst(
           awaitExit(handle),
-          Effect.raceFirst(
-            Effect.andThen(joined, Effect.never),
-            Effect.raceFirst(Deferred.await(sourceInterrupted), stoppedReader)
-          )
+          Effect.raceFirst(Effect.andThen(joined, Effect.never), failedTask)
         )
       )
       if (Exit.isFailure(raced)) return yield* stopOnFailure(raced)
@@ -870,9 +870,7 @@ const execute = (
       // Keep watching every task while inputs close. An input finalizer may
       // need a sink to stop, and another sink can still fail on its last write.
       yield* Deferred.succeed(closeInputs, undefined)
-      const drained = yield* Effect.exit(
-        Effect.raceFirst(joined, stoppedReader)
-      )
+      const drained = yield* Effect.exit(Effect.raceFirst(joined, failedTask))
       if (Exit.isFailure(drained)) return yield* stopOnFailure(drained)
       return { args, stderr: stderr.text() } satisfies RunResult
     })
@@ -909,7 +907,7 @@ const feedInput = (
   handle: ChildProcessHandle,
   { fd, source }: CompiledInputStream<unknown, unknown>,
   close: Deferred.Deferred<void>,
-  sourceInterrupted: Deferred.Deferred<never>
+  taskFailed: Deferred.Deferred<never, PipeError | OutputError>
 ) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
@@ -927,6 +925,11 @@ const feedInput = (
         ),
         { startImmediately: true }
       )
+      const consumerReasons = (exit: Exit.Exit<unknown, unknown>) =>
+        failureReasons(exit).filter(
+          (reason) =>
+            !(reason._tag === "Fail" && reason.error instanceof InputClosed)
+        )
       const consumer = yield* Effect.forkChild(
         Effect.interruptible(
           Stream.run(
@@ -947,14 +950,23 @@ const feedInput = (
                 )
               )
             )
+          ).pipe(
+            // Told here, whatever the feeder waits for: it reports a failure
+            // only once the source's finalizers are done, which may need the
+            // supervisor to stop another task.
+            Effect.onExit((exit) => {
+              const reasons = consumerReasons(exit)
+              return reasons.length === 0
+                ? Effect.void
+                : Deferred.failCause(
+                    taskFailed,
+                    // Caller errors never pass through the consumer.
+                    Cause.fromReasons(reasons) as Cause.Cause<PipeError>
+                  )
+            })
           )
         )
       )
-      const consumerReasons = (exit: Exit.Exit<unknown, unknown>) =>
-        failureReasons(exit).filter(
-          (reason) =>
-            !(reason._tag === "Fail" && reason.error instanceof InputClosed)
-        )
       const done = (
         first: ReadonlyArray<Cause.Reason<unknown>>,
         producerExit: Exit.Exit<unknown, unknown>,
@@ -1011,13 +1023,13 @@ const feedInput = (
             Exit.isFailure(producerExit) &&
             Cause.hasInterruptsOnly(producerExit.cause)
           // Releasing the descriptor can give ffmpeg EOF (the platform
-          // destroys it when the consumer is interrupted), and interruptions
-          // are dropped once ffmpeg exited (see `failureReasons`). The supervisor
-          // is told first, so that a successful exit cannot hide this one.
+          // destroys it when the consumer is interrupted). The supervisor is
+          // told first: ffmpeg may fail on the cut input, and that exit would
+          // be reported instead of the interruption (see `failureReasons`).
           if (selfInterrupted) {
             // Interruptions only, so no typed error.
             yield* Deferred.failCause(
-              sourceInterrupted,
+              taskFailed,
               producerExit.cause as Cause.Cause<never>
             )
           }
@@ -1055,7 +1067,8 @@ class InputClosed {}
 const drainOutput = (
   { fd, sink }: CompiledOutputStream<unknown, unknown>,
   queue: Queue.Dequeue<Uint8Array, PipeError | Cause.Done>,
-  succeeded: Deferred.Deferred<void>
+  succeeded: Deferred.Deferred<void>,
+  taskFailed: Deferred.Deferred<never, PipeError | OutputError>
 ) =>
   Effect.gen(function* () {
     const ended = yield* Ref.make(false)
@@ -1069,19 +1082,26 @@ const drainOutput = (
       )
     )
     if (typeof sink === "function") {
-      // The function's stream has no error type: a failed descriptor
-      // interrupts the function and fails this output with the PipeError.
-      const failed = yield* Deferred.make<never, PipeError>()
-      const bytes = Stream.catch(upstream, (error) =>
+      // The function's stream has no error type, so a failed descriptor fails
+      // the run instead, and the supervisor interrupts the function. Racing the
+      // function here would drop its cleanup defects, and keep the failure from
+      // the supervisor until its finalizers are done.
+      const bytes = Stream.catchCause(upstream, (cause) =>
         Stream.drain(
           Stream.fromEffect(
-            Effect.andThen(Deferred.fail(failed, error), Effect.never)
+            Effect.andThen(Deferred.failCause(taskFailed, cause), Effect.never)
           )
         )
       )
-      yield* Effect.raceFirst(sink(bytes), Deferred.await(failed))
+      yield* sink(bytes)
     } else {
-      yield* Stream.run(upstream, sink)
+      // Told when the sink pulls the failure, before the sink's finalizers.
+      yield* Stream.run(
+        Stream.tapCause(upstream, (cause) =>
+          Deferred.failCause(taskFailed, cause)
+        ),
+        sink
+      )
     }
     if (!(yield* Ref.get(ended))) {
       return yield* new OutputError({ reason: new SinkEndedEarly({ fd }) })
@@ -1183,12 +1203,15 @@ const forwardToSink = (
  */
 const deliverProgress = (
   handle: ChildProcessHandle,
-  onProgress: (progress: Progress) => Effect.Effect<unknown, unknown, unknown>
+  onProgress: (progress: Progress) => Effect.Effect<unknown, unknown, unknown>,
+  taskFailed: Deferred.Deferred<never, PipeError | OutputError>
 ) =>
   handle.getOutputFd(PROGRESS_FD).pipe(
     mapStreamErrors(
       (cause) => new PipeError({ fd: PROGRESS_FD, direction: "output", cause })
     ),
+    // Told before the buffer, which holds a failure back while a call runs.
+    Stream.tapCause((cause) => Deferred.failCause(taskFailed, cause)),
     Stream.mapAccum(
       () => new ProgressParser(),
       (parser, chunk: Uint8Array) => [parser, parser.push(chunk)] as const,
