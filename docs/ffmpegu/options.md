@@ -142,7 +142,7 @@ The helpers convert three kinds of values, on every key:
 
 - Booleans render `1`/`0`, never as a bare flag: `use_template: true` renders `-use_template 1`.
 - Arrays are joined with `+`: `hls_flags: ["independent_segments", "program_date_time"]` renders `-hls_flags independent_segments+program_date_time`.
-- On the duration options (`hls_time`, `hls_init_time`, `timeout`, `seg_duration`, `frag_duration`, `target_latency`), time objects, Effect `Duration`, and `Temporal.Duration` render as seconds: `hls_time: Duration.millis(2500)` renders `-hls_time 2.5`. Numbers and strings always pass through unchanged. For other keys, convert with the [`time` adapters](#time-adapters).
+- On the duration options (`hls_time`, `hls_init_time`, `timeout`, `seg_duration`, `frag_duration`, `target_latency`), time objects, Effect `Duration`, and `Temporal.Duration` render as seconds: `hls_time: Duration.millis(2500)` renders `-hls_time 2.5`. Strings pass through unchanged, and so do numbers other than [tiny ones](#time-values). For other keys, convert with the [`time` adapters](#time-adapters).
 
 `undefined` values are skipped.
 
@@ -189,6 +189,8 @@ The listed values are suggestions; any string is accepted. Run `ffmpeg -h muxer=
 | [Time adapter](#time-adapters)             | `Time.seconds(Duration.millis(1500))`       | `1.5`             |
 
 Durations keep microsecond precision (FFmpeg's time base); anything finer is truncated. A time object's fields are added up, and the total is truncated to milliseconds. Values beyond 9999 hours, which FFmpeg cannot read as `HH:MM:SS`, render as decimal seconds instead.
+
+Numbers of seconds smaller than a microsecond, which JavaScript would print with an exponent FFmpeg rejects, render as `0`.
 
 Pass `Duration` values, not `Duration.Input`: a bare number always means seconds here, whereas Effect reads a number as milliseconds.
 
