@@ -4,6 +4,56 @@ Notable changes to ffmpegu, newest first. Versions follow [semantic versioning](
 
 Releases before 0.6.0 are described in the [GitHub releases](https://github.com/denny-il/ffmpegu/releases).
 
+## 0.7.0 (2026-12-23)
+
+### 💥 Breaking / Migration
+
+- Requires `effect` 4.0.6 or later.
+- Reading the stream passed to `Output.toStream((bytes) => …)` twice now fails the run with `OutputError` reason `StreamReadTwice`. Previously, retrying an upload could silently skip bytes already read. If the command is safe to repeat, retry `FFmpeg.run(command)` as a whole. To read a header and continue with the remaining bytes, use `Stream.peel`.
+- Input streams, sinks, output functions and progress callbacks now use the caller’s `Scope`. Resources acquired in that scope stay open until it closes. To release a connection when the upload finishes, scope the upload itself.
+
+  ```ts
+  Output.toStream((bytes) => Effect.scoped(uploadWithConnection(bytes)), { f: "ogg" })
+  ```
+
+- `["crf", undefined]` is now omitted, just like `{ crf: undefined }`. Previously it emitted a bare `-crf` that could consume the next argument. For a flag, use a one-element tuple such as `["shortest"]`.
+
+### 🎬 FFmpeg Runner
+
+- Fixed hangs when one input or output failed while another was waiting for cleanup.
+- Broken pipes now trigger shutdown even when a sink or `onProgress` callback is busy.
+- If one task fails and another’s cleanup dies, the run preserves both the typed error and the defect. Use `Effect.catchCause` to inspect both.
+- Interrupting `FFmpeg.start` before it returns a handle now stops FFmpeg and releases its inputs.
+- Long-lived scopes now release finished runs as soon as you await `running.result` or read an output to the end.
+
+### 🐛 Fixes
+
+- Time objects no longer lose a millisecond to floating-point rounding. `Options.startTime({ seconds: 1.001 })` now emits `-ss 00:00:01.001`. Numeric times smaller than a microsecond in magnitude render as `0` to avoid exponents FFmpeg rejects.
+- Command compilation now rejects NUL bytes and file-loaded forms of reserved options such as `-/progress`.
+- Format autocomplete now suggests `matroska` for `.mkv` and `mpegts` for `.ts`.
+- Errors with an `Error` cause now encode to JSON through Effect Schema. The encoded cause keeps its name and message. The original stays intact in memory.
+- Published source maps now include the TypeScript sources.
+
+### ⚠️ Known Issues
+
+- On macOS with Node.js or Bun, FFmpeg can occasionally finish writing all output and still wait indefinitely for the end of a streamed input. This hasn’t been observed on Linux. See [#65](https://github.com/denny-il/ffmpegu/issues/65).
+
+### ✅ Tests / CI
+
+- CI now tests the minimum supported Effect version on Linux with both Node.js and Bun.
+- Three streaming tests affected by [#65](https://github.com/denny-il/ffmpegu/issues/65) are skipped on macOS and still run on Linux.
+- Enabled `noImplicitAny` across the codebase.
+
+### 📦 Dependencies
+
+- `effect` peer range changed from `^4.0.0` to `^4.0.6`.
+
+### 📚 Docs / Skill
+
+- Updated the docs and agent skill to cover single-use output streams, resource lifetimes and optional arguments.
+
+**[Full Changelog](https://github.com/denny-il/ffmpegu/compare/v0.6.0...v0.7.0)**
+
 ## 0.6.0 (2026-11-30)
 
 The public API now has one name per concept. Builders, helpers, and their types live in three namespaces, `Options`, `Filter`, and `Time`, and commands run through the `FFmpeg` and `FFprobe` services. One process can now write any number of outputs read as streams: by functions the library runs (`Output.toStream((stream) => effect)`), or by the caller through `FFmpeg.start`. This release is breaking and ships no compatibility aliases.
