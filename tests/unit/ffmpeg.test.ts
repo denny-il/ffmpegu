@@ -250,7 +250,7 @@ describe("FFmpeg", () => {
     /**
      * Inputs written through the platform adapter to a descriptor destroyed
      * during the first write, as Node does once the reader's end reports EOF.
-     * The adapter waits for a `drain` that never comes.
+     * The adapter reports the unfinished write as a premature close.
      */
     const closingInput = Effect.gen(function* () {
       const attempted = yield* Deferred.make<void>()
@@ -265,7 +265,11 @@ describe("FFmpeg", () => {
                   this.destroy()
                 }
               }),
-            onError: () => platformError(`fromWritable(fd${fd})`)
+            onError: (error) =>
+              platformError(
+                `fromWritable(fd${fd})`,
+                (error as NodeJS.ErrnoException).code
+              )
           })
       })
       const finalized = yield* Ref.make(false)
@@ -281,6 +285,17 @@ describe("FFmpeg", () => {
       yield* Deferred.await(attempted)
       return { fiber, process, finalized }
     })
+
+    it.live("before ffmpeg exits", () =>
+      Effect.gen(function* () {
+        const { fiber, process, finalized } = yield* closingInput
+        // The source is stopped by the close, not by the exit.
+        yield* Effect.sleep("50 millis")
+        assert.isTrue(yield* Ref.get(finalized))
+        yield* process.exit(0)
+        yield* Fiber.join(fiber)
+      })
+    )
 
     it.effect("once ffmpeg exits", () =>
       Effect.gen(function* () {
@@ -344,26 +359,6 @@ describe("FFmpeg", () => {
       const error = yield* Fiber.join(fiber).pipe(Effect.flip)
       assert.strictEqual(error, sourceError)
       assert.strictEqual((yield* process.kills).length, 1)
-    })
-  )
-
-  it.effect("ends the descriptor of a failed source", () =>
-    Effect.gen(function* () {
-      const { ffmpeg, next } = yield* setup()
-      const sourceError = new Error("source failed")
-      const command = Command.make({
-        inputs: [Input.fromStream(Stream.fail(sourceError))],
-        outputs: [Output.toFile("out.mp4")]
-      })
-      const fiber = yield* Effect.forkChild(ffmpeg.run(command))
-      const process = yield* next
-
-      assert.strictEqual(
-        yield* Fiber.join(fiber).pipe(Effect.flip),
-        sourceError
-      )
-      // ffmpeg sees EOF rather than waiting for more input.
-      assert.isTrue(yield* process.inputEnded(4))
     })
   )
 

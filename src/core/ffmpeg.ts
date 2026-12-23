@@ -1028,10 +1028,9 @@ const feedInput = (
           const selfInterrupted =
             Exit.isFailure(producerExit) &&
             Cause.hasInterruptsOnly(producerExit.cause)
-          // Releasing the descriptor can give ffmpeg EOF (from Effect 4.0.6
-          // the platform destroys it when the consumer is interrupted), and
-          // interruptions are dropped once ffmpeg exited (see
-          // `failureReasons`). This feeder's own failure only reaches the
+          // Releasing the descriptor can give ffmpeg EOF (the platform
+          // destroys it when the consumer is interrupted), and interruptions
+          // are dropped once ffmpeg exited (see `failureReasons`). This feeder's own failure only reaches the
           // supervisor once its siblings stopped, so a successful exit could
           // win and turn the run into a success. The supervisor is told first.
           if (selfInterrupted) {
@@ -1042,24 +1041,6 @@ const feedInput = (
             )
           }
           const consumerExit = yield* settle(consumer)
-          // Before Effect 4.0.6 the interrupted consumer leaves the descriptor
-          // open, and ffmpeg blocked reading it does not act on SIGTERM, so
-          // stopping would wait out `forceKillAfter`. Ending it gives ffmpeg
-          // EOF. The end waits for buffered writes to flush, which ffmpeg may
-          // never read, so it runs in the background for the rest of the run
-          // instead of delaying the failure. Started immediately, so the end
-          // is requested even if the run is torn down right after.
-          //
-          // Not for a source that interrupted itself: the run is interrupted
-          // and stops ffmpeg itself.
-          if (Exit.isFailure(producerExit) && !selfInterrupted) {
-            yield* Effect.forkScoped(
-              Effect.interruptible(
-                Effect.ignore(Stream.run(Stream.empty, handle.getInputFd(fd)))
-              ),
-              { startImmediately: true }
-            )
-          }
           return yield* done(
             Exit.isFailure(producerExit) ? producerExit.cause.reasons : [],
             producerExit,
@@ -1069,22 +1050,8 @@ const feedInput = (
         case "closed": {
           const producerExit = yield* settle(producer)
           yield* Queue.end(queue)
-          // Once ffmpeg has exited nothing reads the descriptor, and before
-          // Effect 4.0.6 the platform sink does not settle on a descriptor that
-          // closed without an error (it waits for a `drain` or `finish` that
-          // never comes).
-          // A write still pending then is abandoned; the exit code decides
-          // the outcome, as for a reader closing its end. An error the
-          // descriptor reported is not: the sink resumes from the stream's
-          // event and fails the consumer without yielding (short of
-          // exhausting the scheduler's operation budget).
           const waitedConsumer = yield* Effect.exit(
-            restore(
-              Effect.raceFirst(
-                Fiber.await(consumer),
-                Effect.exit(handle.exitCode)
-              )
-            )
+            restore(Fiber.await(consumer))
           )
           return yield* done(
             Exit.isFailure(waitedConsumer) ? waitedConsumer.cause.reasons : [],

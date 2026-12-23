@@ -1,6 +1,6 @@
 # Services and tests
 
-Provide the service layers using `NodeServices.layer` from `@effect/platform-node` or `BunServices.layer` from `@effect/platform-bun`. Use `Layer.provideMerge` if the app also needs platform services such as `FileSystem`. Use Node.js 26.3+ or Bun 1.4.3+ on Linux or macOS with the binaries installed. Both default to `PATH` lookup.
+Provide the service layers using `NodeServices.layer` from `@effect/platform-node` or `BunServices.layer` from `@effect/platform-bun`. Use `Layer.provideMerge` if the app also needs platform services such as `FileSystem`. Use Effect 4.0.6+ with `@effect/platform-*` on the same version, and Node.js 26.3+ or Bun 1.4.3+ on Linux or macOS with the binaries installed. Both default to `PATH` lookup.
 
 ```ts
 import { NodeServices } from "@effect/platform-node"

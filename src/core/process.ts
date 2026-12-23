@@ -107,7 +107,9 @@ const EXPECTED_CLOSE_CODES: ReadonlySet<unknown> = new Set([
   "ECONNRESET",
   // macOS can report a disconnected child-process socket as ENOTCONN.
   "ENOTCONN",
-  "ERR_STREAM_DESTROYED"
+  "ERR_STREAM_DESTROYED",
+  // The descriptor closed without an error of its own during a write.
+  "ERR_STREAM_PREMATURE_CLOSE"
 ])
 
 /**
