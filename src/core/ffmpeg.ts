@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as PubSub from "effect/PubSub"
 import * as Queue from "effect/Queue"
 import * as ChildProcess from "effect/process/ChildProcess"
@@ -535,6 +536,17 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
     output: ReadableOutput,
     options?: RunOptions<unknown, unknown>
   ) =>
+    // Read before `Stream.unwrap` provides a scope of its own.
+    Stream.serviceOption(Scope.Scope).pipe(
+      Stream.flatMap((caller) => streamIn(caller, command, output, options))
+    )
+
+  const streamIn = (
+    caller: Option.Option<Scope.Scope>,
+    command: Command<unknown, unknown>,
+    output: ReadableOutput,
+    options?: RunOptions<unknown, unknown>
+  ) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const compiled = yield* Effect.fromResult(command.compile())
@@ -563,6 +575,8 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
             onProgress: options?.onProgress,
             targets: [target]
           }).pipe(
+            (run) =>
+              Option.isSome(caller) ? Scope.provide(run, caller.value) : run,
             Effect.withSpan("ffmpegu/FFmpeg.stream", {
               attributes: runAttributes(
                 settings,
@@ -648,8 +662,12 @@ const execute = (
   compiled: CompiledCommand<unknown, unknown>,
   { onProgress, targets, taskFailed: externalFailure, spawned }: Channels
 ) =>
-  Effect.scoped(
+  // The run's own resources go into `owner` explicitly. `Effect.scoped` would
+  // hide the caller's scope from their streams, sinks, functions and callbacks,
+  // whose types ask for it.
+  Effect.scopedWith((owner) =>
     Effect.gen(function* () {
+      const fork = Effect.forkIn(owner)
       const args = [
         "-nostdin",
         ...(onProgress ? ["-progress", `pipe:${PROGRESS_FD}`, "-nostats"] : []),
@@ -685,6 +703,7 @@ const execute = (
           })
         )
         .pipe(
+          Scope.provide(owner),
           mapEffectErrors(
             (cause) => new SpawnError({ binary: settings.binary, cause })
           )
@@ -701,16 +720,13 @@ const execute = (
       // an output before.
       const succeeded = yield* Deferred.make<void>()
 
-      const stderrFiber = yield* Effect.forkScoped(
-        drainToTail(handle.stderr, 2, stderr)
-      )
+      const stderrFiber = yield* fork(drainToTail(handle.stderr, 2, stderr))
       // Supervise each input, consumer and progress callback directly. A failing
       // parallel traversal waits for sibling finalizers, which may need the
       // supervisor to stop another task before they can finish.
       const inputFibers = yield* Effect.forEach(
         compiled.inputStreams,
-        (input) =>
-          Effect.forkScoped(feedInput(handle, input, closeInputs, taskFailed))
+        (input) => fork(feedInput(handle, input, closeInputs, taskFailed))
       )
       // Each output has a queue so its forwarder can keep draining the
       // descriptor when its consumer is interrupted.
@@ -720,7 +736,7 @@ const execute = (
             Uint8Array,
             PipeError | Cause.Done
           >(1)
-          const fiber = yield* Effect.forkScoped(
+          const fiber = yield* fork(
             drainOutput(output, queue, succeeded, taskFailed)
           )
           return { fd: output.fd, queue, fiber }
@@ -731,9 +747,7 @@ const execute = (
       )
       if (onProgress) {
         pumpFibers.push(
-          yield* Effect.forkScoped(
-            deliverProgress(handle, onProgress, taskFailed)
-          )
+          yield* fork(deliverProgress(handle, onProgress, taskFailed))
         )
       }
       // One fiber per descriptor: interrupting a reader stops it from reading,
@@ -748,7 +762,7 @@ const execute = (
             forwardToSink(handle, fd, queue, draining, fiber)
           )
         ],
-        (forward) => Effect.forkScoped(forward)
+        (forward) => fork(forward)
       )
       const fibers = [
         stderrFiber,
@@ -798,7 +812,7 @@ const execute = (
       // the failures and cleanup defects of its tasks here, next to the
       // original interruption. An exit code not yet recorded (the run was
       // stopped before the process exited) is recorded here once known.
-      yield* Effect.addFinalizer((runExit) =>
+      yield* Scope.addFinalizerExit(owner, (runExit) =>
         Effect.gen(function* () {
           yield* abandon
           yield* annotateExitCode(handle)

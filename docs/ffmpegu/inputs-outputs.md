@@ -98,6 +98,14 @@ const both = FFmpeg.run(
 
 `Output.toStream(...options)`, without a function, creates an output whose bytes you read yourself: pass the value to [`FFmpeg.stream(command, output)`](running.md#streaming-one-output) for one output, or to `running.read(output)` of [`FFmpeg.start`](running.md#several-outputs) for several. The value is the key the bytes are read by; it has the type `ReadableOutput`, so passing a file, sink, or function output instead is a compile error. `FFmpeg.run` rejects a command with such an output before spawning, since nothing would read it.
 
+## Resources in your streams and functions
+
+Input streams, sinks, output functions, and progress callbacks run in your own context. A `Scope` they ask for is the one you run the command in, so a resource acquired into it (`Effect.acquireRelease`, `Effect.addFinalizer`) stays open after the run, until that scope closes. If you close the scope during a run started with `FFmpeg.start`, it releases such resources before it stops the run, as with any fiber forked into a scope. To release a resource with its consumer instead, close it there:
+
+```ts
+Output.toStream((bytes) => Effect.scoped(uploadWithConnection(bytes)), { f: "ogg" })
+```
+
 ## Node streams
 
 At the application boundary, adapt Node streams with `NodeStream.fromReadable` and `NodeSink.fromWritable` from `@effect/platform-node`. Their `evaluate` functions should create a fresh Node stream per execution so the command stays re-runnable. A borrowed, already-open Node stream is single-use; follow the adapter's ownership rules for closing it.
