@@ -1,14 +1,10 @@
 # Running FFmpeg
 
-The runner table is in [SKILL.md](../SKILL.md).
+`Input.fromStream(bytes)`, `Output.toSink` and both forms of `Output.toStream` use non-seekable pipes. Use files when seeking is required. Copy recycled buffers before emitting them. Specify `f` for raw or ambiguous inputs and choose a streamable output format. For MP4 use `{ f: "mp4", movflags: "frag_keyframe+empty_moov" }`.
 
-`Output.toStream(...options)` creates a `ReadableOutput`. Pass the same object to the command and the reader. `run` accepts zero caller-read outputs and waits for a successful exit and all managed consumers. `stream` accepts exactly the named caller-read output plus any file, sink, or function outputs. Either runner fails before spawning with `CommandError` reason `StreamOutput` on a mismatch.
+## One caller-read stream
 
-`FFmpeg.stream` spawns on pull, once per consumption. It backpressures FFmpeg. Ending consumption early, such as a client disconnecting from a response body built on the stream, cancels the run and releases the inputs. Failures, including cleanup failures, can still surface after emitted bytes.
-
-## Pipes and managed consumers
-
-Prefer `Input.fromFile` for seekable input. `Input.fromStream(bytes, ...options)`, `Output.toSink`, and both `Output.toStream` forms use non-seekable pipes. Set `f` on raw or ambiguous inputs and choose a streamable `f` on pipe outputs. For MP4 output use `{ f: "mp4", movflags: "frag_keyframe+empty_moov" }`. Materialize input to a file when the demuxer needs seeking. Copy reusable input buffers before emitting.
+Pass the same `Output.toStream(...options)` object to the command and `FFmpeg.stream`. Other outputs can be files, sinks or functions. A mismatched output or count fails before spawning with `CommandError` reason `StreamOutput`.
 
 ```ts
 import { type Stream } from "effect"
@@ -21,36 +17,19 @@ const toOpus = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) => {
 }
 ```
 
-When the consumers are effects, prefer function outputs with `FFmpeg.run`: ffmpegu reads every output concurrently.
+Each consumption starts FFmpeg on first pull. Stopping early cancels the run. Failures can still surface after bytes arrive.
 
-```ts
-import { Effect, type Stream } from "effect"
-import { Command, FFmpeg, Input, Output } from "ffmpegu"
+## Managed outputs
 
-declare const upload: <E>(key: string, bytes: Stream.Stream<Uint8Array, E>) => Effect.Effect<void, E>
+Use `FFmpeg.run` for files, sinks and functions. It rejects caller-read outputs with `StreamOutput`. For concurrent uploads, use one `Output.toStream((bytes) => upload(bytes), { f: "ogg" })` per destination. The function’s return value is ignored. `Output.toSink` requires a void result, e.g. `Sink.map(sink, () => undefined)`.
 
-const published = FFmpeg.run(
-  Command.make({
-    inputs: [Input.fromFile("talk.wav")],
-    outputs: [
-      Output.toStream((bytes) => upload("talk.ogg", bytes), { "c:a": "libopus", f: "ogg" }),
-      Output.toStream((bytes) => upload("talk.mp3", bytes), { "c:a": "libmp3lame", f: "mp3" })
-    ]
-  })
-)
-```
+- Consume through EOF. Early success fails the run with `OutputError` reason `SinkEndedEarly`. Consumers see EOF only after FFmpeg exits successfully. Commit on success. Another consumer can still fail later.
+- Retrying an upload inside the function can read its stream twice and fail the run with `StreamReadTwice`. Retry the whole command only if inputs can replay and outputs are safe to repeat. Use `Stream.peel` to inspect a header in one pass.
+- Inputs, sinks, functions and progress callbacks use the caller’s `Scope`. Wrap an upload in `Effect.scoped` to release its resources when it finishes.
 
-A function can read its stream only once. Never retry inside it: a second read fails the run with `OutputError` reason `StreamReadTwice`. Retry the whole run instead.
+## Several caller-read streams
 
-Input streams, sinks, functions, and progress callbacks see the `Scope` the command runs in. Resources they acquire into it stay open until that scope closes; wrap the callback in `Effect.scoped` to release them with it.
-
-The function's Effect result is ignored. For `Output.toSink(sink, ...options)`, map non-void sink results with `Sink.map(sink, () => undefined)`.
-
-Sinks and functions must consume through EOF. Early success fails the run with `OutputError` reason `SinkEndedEarly`. They see EOF only after FFmpeg exits with code 0. A nonzero exit interrupts them, and a function may never start if the process fails first. A failing output pipe interrupts a function and reaches a sink as a `PipeError` in its stream, in both cases after the chunk in hand. Put commits on the consumer's success path. Consumers can finish independently, so one commit can succeed before another consumer fails.
-
-## Scoped readers
-
-Keep the handle and every reader inside the `FFmpeg.start` scope. Consume every caller-read output concurrently and await `running.result` alongside them. Unread pipes can stall the run. Reading an output twice or reading an output from another command fails that stream with `CommandError` reason `StreamOutput`.
+Keep the handle and readers inside the scope. Drain **all** outputs concurrently with `running.result`. An unread pipe can stall FFmpeg.
 
 ```ts
 import { Effect, type Stream } from "effect"
@@ -72,10 +51,10 @@ const program = Effect.scoped(Effect.gen(function* () {
 }))
 ```
 
-On full consumption, each reader observes the run's outcome after its bytes. A reader that stops early fails the run with `OutputError` reason `ReaderStoppedEarly`. An unobserved run failure becomes a defect at scope closure, except a failure consisting solely of early reader stops.
+A repeated or foreign `running.read` fails that stream with `CommandError` reason `StreamOutput`. Stopping a reader early fails the run with `OutputError` reason `ReaderStoppedEarly`. Other failures become defects at scope closure if neither a reader nor `running.result` delivered them.
 
 ## Progress and cancellation
 
-`run` and `stream` accept `{ onProgress: p => effect }`. Calls run serially, coalesce pending updates, and propagate callback failures. Success waits for the last pending update. `running.progress` is optional to consume, replays the latest update, and ends on any outcome. Disable it with `FFmpeg.start(command, { progress: false })`. Guard optional fields such as `outTime` (an Effect `Duration`); for a percentage, divide it by a probed duration and guard a zero total.
-
-Use Effect interruption or `Effect.timeout` for a wall-clock deadline. Closing an active run's scope terminates FFmpeg. `forceKillAfter` bounds the SIGTERM grace period, while consumer finalizers can take longer. Failed runs can leave partial destinations.
+- `run` and `stream` accept `{ onProgress: p => effect }`. Calls run serially, coalesce pending updates and propagate failures. `outTime` is an optional Effect `Duration`.
+- `running.progress` replays the latest update. Reading it is optional. Disable it with `FFmpeg.start(command, { progress: false })`.
+- Interrupt the effect, use `Effect.timeout` or close the run’s scope to stop FFmpeg. `forceKillAfter` bounds the SIGTERM grace period only. Finalizers can take longer and partial files can remain.

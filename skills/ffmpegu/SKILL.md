@@ -1,24 +1,20 @@
 ---
 name: ffmpegu
-description: Builds and runs FFmpeg and FFprobe commands in TypeScript with the Effect v4 ffmpegu library (Node.js or Bun). Use when writing, reviewing, or debugging code that imports "ffmpegu", or when adding media transcoding, filtering, probing, HLS/DASH packaging, or byte-stream media conversion to an Effect application.
+description: Use when writing, reviewing, or debugging TypeScript that uses ffmpegu for FFmpeg or FFprobe, or adding media processing to an Effect v4 app on Node.js or Bun.
 ---
 
-Use named imports from `"ffmpegu"`. Build a `Command` as an immutable value from `Input`, `Output`, `Options.*`, and `Filter.*`. Check its argv with `command.toArgs()`, which starts no process. Execute it through the `FFmpeg` service. Use `FFprobe` for metadata.
+Use named imports from `"ffmpegu"`. Build an immutable `Command` and choose the runner by who reads the output.
 
-Pick the runner by who consumes the outputs:
-
-| Who consumes the outputs? | Use |
+| Output | Runner |
 | --- | --- |
-| FFmpeg writes files or URLs, or ffmpegu runs the sink or function | `FFmpeg.run(command)` |
-| A caller pulls one output, such as an HTTP body | `FFmpeg.stream(command, output)` |
-| A caller needs several outputs as streams, or progress as a stream | `FFmpeg.start(command)` |
+| Files, URLs, sinks or functions managed by ffmpegu | `FFmpeg.run(command)` |
+| One stream read by the caller, e.g. an HTTP body | `FFmpeg.stream(command, output)` |
+| Several caller-read streams or a progress stream | `FFmpeg.start(command)` |
 
-Read the reference for the task before writing code:
+Read only the relevant references.
 
-| Task | Read |
-| --- | --- |
-| Build a command, map tracks, compose options or filters, set times, or package HLS/DASH | [Building](references/building.md) |
-| Run a command, pipe media, consume outputs, report progress, or cancel | [Running](references/running.md) |
-| Provide services, configure binaries, or mock runners | [Setup and tests](references/setup.md) |
-| Read or project metadata, or decode it with a schema | [Probing](references/probe.md) |
-| Handle tagged failures, diagnose a run, or check runner-owned arguments | [Errors](references/errors.md) |
+- [Building](references/building.md) — options, tracks, filters, times and HLS/DASH
+- [Running](references/running.md) — pipes, output lifetimes, progress and cancellation
+- [Setup and tests](references/setup.md) — layers, binaries, argv and mocks
+- [Probing](references/probe.md) — FFprobe metadata, projections and schemas
+- [Errors](references/errors.md) — tagged failures and reserved arguments
