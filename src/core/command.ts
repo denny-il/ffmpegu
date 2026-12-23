@@ -34,9 +34,7 @@ import {
   optionName
 } from "./validation.ts"
 
-/** File descriptor reserved for `-progress`; set up only when progress is requested. */
 export const PROGRESS_FD = 3
-/** First file descriptor assigned to stream inputs and piped outputs. */
 export const FIRST_STREAM_FD = 4
 
 export interface CompiledInputStream<E, R> {
@@ -44,39 +42,30 @@ export interface CompiledInputStream<E, R> {
   readonly source: Stream.Stream<Uint8Array, E, R>
 }
 
-/** A sink or function output. */
 export interface CompiledOutputStream<E, R> {
   readonly fd: number
   readonly sink: Sink.Sink<void, Uint8Array, never, E, R> | StreamConsumer<E, R>
 }
 
-/** An `Output.toStream(...options)` output, read by the caller. */
 export interface CompiledReadOutput {
   readonly fd: number
-  /** The output value, which `running.read` looks the descriptor up by. */
   readonly output: ReadableOutput
 }
 
-/**
- * Deterministic execution plan of a command. `args` reference stream inputs
- * and piped outputs as `pipe:<fd>`; the runner owns those descriptors.
- */
+/** Stream inputs and piped outputs are `pipe:<fd>` in `args`. */
 export interface CompiledCommand<E, R> {
   readonly args: ReadonlyArray<string>
   readonly inputStreams: ReadonlyArray<CompiledInputStream<E, R>>
-  /** Sink and function outputs. */
   readonly outputStreams: ReadonlyArray<CompiledOutputStream<E, R>>
-  /** Outputs read by the caller, in output order. */
   readonly readOutputs: ReadonlyArray<CompiledReadOutput>
 }
 
 type ValidInput = Input<unknown, unknown>
 type ValidOutput = Output<unknown, unknown>
 
-// Constraints of `make` that do not mention `E`/`R`: `new Input(path)`
-// has no argument to infer them from and would otherwise adopt them from its
-// contextual type, i.e. `any` from `Input<any, any>`. `ValidElements`
-// checks sources and destinations once the arrays are inferred.
+// `new Input(path)` has nothing to infer `E`/`R` from and would adopt `any`
+// from a contextual `Input<any, any>`. So `make` infers from types that do not
+// mention them, and `ValidElements` checks them afterwards.
 type InputLike = Omit<ValidInput, "source"> & { readonly source: unknown }
 type OutputLike = Omit<ValidOutput, "destination"> & {
   readonly destination: unknown
@@ -93,22 +82,14 @@ type InputContext<I> = I extends Input<infer _E, infer R> ? R : never
 type OutputError<O> = O extends Output<infer E, infer _R> ? E : never
 type OutputContext<O> = O extends Output<infer _E, infer R> ? R : never
 export interface CommandOptions<E, R> {
-  /** Global options: a bundle or any single option form. */
   readonly global?: Arg | undefined
   readonly inputs?: ReadonlyArray<Input<E, R>> | undefined
   readonly outputs?: ReadonlyArray<Output<E, R>> | undefined
 }
 
 /**
- * Immutable description of an ffmpeg invocation:
- * `[global options] ([input options] -i input)* ([output options] output)*`.
- *
- * `E` and `R` are the unions of the error and requirement types of all stream
- * inputs and of all sink and function outputs.
- *
- * Pipeable: `withGlobal`, `withInput` and `withOutput` are also available as
- * data-first or data-last statics, e.g.
- * `command.pipe(Command.withOutput(output))`.
+ * Immutable description of an ffmpeg invocation. `E` and `R` are the errors and
+ * requirements of its streams, sinks and functions.
  */
 export class Command<E = never, R = never> extends Pipeable.Class {
   readonly global: Options | undefined
@@ -122,10 +103,6 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     this.outputs = [...(options.outputs ?? [])]
   }
 
-  /**
-   * Create a command, inferring `E`/`R` as the union over all inputs and
-   * outputs, including heterogeneous arrays.
-   */
   static make<
     const I extends ReadonlyArray<InputLike> = readonly [],
     const O extends ReadonlyArray<OutputLike> = readonly []
@@ -139,11 +116,10 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     InputError<I[number]> | OutputError<O[number]>,
     InputContext<I[number]> | OutputContext<O[number]>
   > {
-    // `ValidElements` has checked the inferred elements; see `InputLike`.
+    // Checked by `ValidElements`.
     return new Command(options as CommandOptions<any, any>)
   }
 
-  /** Data-first or data-last {@link Command.prototype.withGlobal}. */
   static withGlobal: {
     (options: Arg): <E, R>(self: Command<E, R>) => Command<E, R>
     <E, R>(self: Command<E, R>, options: Arg): Command<E, R>
@@ -151,7 +127,6 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     self.withGlobal(options)
   )
 
-  /** Data-first or data-last {@link Command.prototype.withInput}. */
   static withInput: {
     <E2, R2>(
       input: Input<E2, R2>
@@ -164,7 +139,6 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     self.withInput(input)
   )
 
-  /** Data-first or data-last {@link Command.prototype.withOutput}. */
   static withOutput: {
     <E2, R2>(
       output: Output<E2, R2>
@@ -177,7 +151,6 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     self.withOutput(output)
   )
 
-  /** Append global options to those the command already has. */
   withGlobal(options: Arg): Command<E, R> {
     return new Command<E, R>({
       inputs: this.inputs,
@@ -202,10 +175,7 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     })
   }
 
-  /**
-   * Validate and render the command. Pure: no resources are created and
-   * stream sources/sinks are not touched.
-   */
+  /** Pure: creates no resources and does not touch streams or sinks. */
   compile(): Result.Result<CompiledCommand<E, R>, CommandError> {
     const indices = new Map<object, number>()
     for (const [index, input] of this.inputs.entries()) {
@@ -314,7 +284,7 @@ export class Command<E = never, R = never> extends Pipeable.Class {
     })
   }
 
-  /** Compiled argv of the command without runner-owned flags. */
+  /** Without the flags the runner adds. */
   toArgs(): Result.Result<ReadonlyArray<string>, CommandError> {
     return Result.map(this.compile(), (compiled) => compiled.args)
   }
@@ -343,13 +313,8 @@ const reservedPath = (location: CommandLocation, what: string, path: string) =>
   })
 
 /**
- * Options owned by the compiler and runner, with the hint shown when a user
- * option sets them:
- * - `-i` declares an input; inputs added outside `inputs` would shift the
- *   positional indices that stream references resolve to.
- * - `-progress` would redirect the progress report away from the runner.
- * - `-stdin` would re-enable interaction on a stdin the runner does not
- *   provide.
+ * An extra `-i` would shift the indices that stream references resolve to. The
+ * runner owns the others.
  */
 const ENGINE_OPTIONS: ReadonlyMap<string, string> = new Map([
   ["i", "Declare inputs with Input.fromFile or Input.fromStream."],

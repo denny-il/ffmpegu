@@ -1,10 +1,7 @@
 import { Argument } from "../core/argument.ts"
 import type { References } from "../types/index.ts"
 
-/**
- * Value of a named option. `true` renders the bare flag and `false` omits the
- * option; arguments render themselves.
- */
+/** `true` renders the bare flag and `false` omits the option. */
 export type ArgValue = string | number | boolean | Argument
 
 /**
@@ -18,16 +15,14 @@ export type Arg =
   | readonly [string, (ArgValue | undefined)?]
   | Readonly<Record<string, ArgValue | undefined>>
 
-/** An immutable list of ffmpeg or ffprobe arguments. */
 export class Options extends Argument {
   readonly args: ReadonlyArray<Arg>
 
   constructor(args: ReadonlyArray<Arg>) {
     super()
-    // Flatten nested bundles and copy tuple and record entries, so later
-    // changes to the caller's values or to another bundle's entries cannot
-    // alter this one. A subclass may render differently from its entries, so
-    // it stays nested and renders itself.
+    // Copied, so that later changes to the caller's values cannot alter the
+    // bundle. A subclass may render differently from its entries, so it stays
+    // nested.
     this.args = args.flatMap((arg) =>
       arg instanceof Options && arg.constructor === Options
         ? arg.args.map(copyArg)
@@ -48,7 +43,6 @@ export class Options extends Argument {
         else if (value !== undefined) pushOption(args, name, value, refs)
       } else if (typeof arg === "object") {
         for (const [name, value] of Object.entries(arg)) {
-          // An optional key set to undefined means "not set", as in filters.
           if (value !== undefined) pushOption(args, name, value, refs)
         }
       } else {
@@ -60,13 +54,11 @@ export class Options extends Argument {
   }
 }
 
-/** Build a bundle from any mix of option forms, rendered in order. */
 export const make = (...args: ReadonlyArray<Arg>): Options => new Options(args)
 
 /**
- * @internal Bundle for a parameter that accepts option forms directly;
- * `undefined` when there are none. `undefined` entries are skipped, so a
- * caller can pass an optional bundle. A lone bundle is used as it is.
+ * `undefined` entries are skipped, so that a caller can pass an optional
+ * bundle.
  */
 export const fromArgs = (
   args: ReadonlyArray<Arg | undefined>

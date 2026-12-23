@@ -1,8 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
-// Known fields are validated; any other key is kept as `unknown` so newer
-// ffprobe output survives decoding unchanged.
+// Other keys are kept as `unknown`, so that newer ffprobe output still decodes.
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
 const string = Schema.optionalKey(Schema.String)
 const number = Schema.optionalKey(Schema.Number)
@@ -65,14 +64,12 @@ export const ProbeStream = Schema.StructWithRest(
   Rest
 )
 
-/** Stream fields selected by a caller may omit even the stream index. */
+/** `show_entries` may leave out even the stream index. */
 export const ProjectedProbeStream = Schema.StructWithRest(
   Schema.Struct({
     ...StreamFields,
     index: Schema.optionalKey(Schema.Int),
-    // show_optional_fields=always prints these as "N/A" when unavailable:
-    // timestamps without a value and subtitle streams without dimensions.
-    // FFprobe 8 emits every other numeric field as a number or omits it.
+    // `show_optional_fields=always` prints these as "N/A" when unavailable.
     width: numberOrNA,
     height: numberOrNA,
     start_pts: numberOrNA,
@@ -109,7 +106,6 @@ export const ProbeResult = Schema.StructWithRest(
   Rest
 )
 
-/** Like ProbeResult, allowing show_entries to omit stream indexes. */
 export const ProjectedProbeResult = Schema.StructWithRest(
   Schema.Struct({
     streams: Schema.Array(ProjectedProbeStream).pipe(

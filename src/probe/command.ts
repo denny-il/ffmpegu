@@ -24,7 +24,7 @@ const RESERVED_OPTIONS = new Set([
   "print_format"
 ])
 
-/** Pure compilation; the probe service always owns input, JSON and stdout. */
+/** The service owns the input, the JSON format and stdout. */
 export const probeArgs = (
   input: string,
   options?: Options
@@ -46,7 +46,7 @@ export const probeArgs = (
 
   let args: string[]
   try {
-    // FFmpeg stream references have no meaning in a single-input probe.
+    // Stream references have no meaning in a probe.
     args = options?.getArgs(new CommandReferences(new Map())) ?? [
       "-show_format",
       "-show_streams"
@@ -95,9 +95,8 @@ export const probeArgs = (
   if (options === undefined) {
     return Result.succeed(["-hide_banner", "-of", "json", ...args, "-i", input])
   }
-  // ffprobe can keep the first positional input even when a later -i names
-  // another one. Claim the input first so stray values and missing option
-  // arguments cannot replace it or consume its -i marker.
+  // The input comes first: ffprobe keeps the first positional input, so a stray
+  // option value could otherwise replace it.
   return Result.succeed(["-hide_banner", "-of", "json", "-i", input, ...args])
 }
 

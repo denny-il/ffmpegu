@@ -1,14 +1,7 @@
 /**
- * Streaming stress tests against real ffmpeg processes and OS pipes.
- *
- * Payloads are position-addressed (`byteAt`), so every received byte can be
- * checked against its absolute offset: loss, duplication, reordering and
- * corruption all surface as a mismatch offset. Raw PCM is stream-copied, so
- * ffmpeg reproduces its input byte for byte.
- *
- * Synchronization relies on observed state (bytes received, producer
- * counters that stopped moving) rather than on elapsed time; timers only
- * bound how long a test may wait for that state.
+ * Every payload byte depends on its offset, so loss, duplication, reordering
+ * and corruption all show up as a mismatch. Tests wait for observed state;
+ * timers only bound the wait.
  */
 import { describe, expect, it } from "@effect/vitest"
 import {
@@ -45,11 +38,9 @@ const canMissInputEnd = process.platform === "darwin"
 const KiB = 1024
 const MiB = 1024 * KiB
 
-// 48 kHz stereo s16le: 4-byte frames, 192 000 bytes per second.
 const PCM = { f: "s16le", ar: 48_000, ac: 2 } as const
 const PCM_COPY = { "c:a": "copy", f: "s16le" } as const
 
-/** Deterministic, position-dependent byte: a 32-bit integer hash of `p`. */
 const byteAt = (p: number): number => {
   let x = Math.imul(p ^ (p >>> 16), 0x45d9f3b)
   x = Math.imul(x ^ (x >>> 16), 0x45d9f3b)
@@ -74,18 +65,15 @@ const firstMismatch = (chunks: ReadonlyArray<Uint8Array>): number => {
 }
 
 /**
- * Irregular chunk sizes: single bytes, sizes misaligned with PCM frames and
- * pipe pages, and chunks larger than a Linux pipe buffer (64 KiB).
+ * Misaligned with PCM frames and pipe pages, and some larger than a pipe
+ * buffer.
  */
 const CHUNK_SIZES = [1, 3, 4093, 65_536, 17, 131_072, 999, 32_768, 7, 250_000]
 
 interface SourceProbe {
-  /** Bytes handed downstream so far. */
   pulled: number
   chunks: number
-  /** Set once the source emitted its last chunk. */
   completed: boolean
-  /** Exit tags observed by the source's finalizer, in order. */
   readonly exits: Array<ExitTag>
 }
 
@@ -96,10 +84,6 @@ const makeProbe = (): SourceProbe => ({
   exits: []
 })
 
-/**
- * A payload source emitting `total` bytes (or forever) in `CHUNK_SIZES`
- * order. `delay(i)` is slept before emitting chunk `i`.
- */
 const payloadSource = (
   probe: SourceProbe,
   options: {
@@ -130,7 +114,6 @@ const payloadSource = (
 
 type ExitTag = "success" | "failure" | "interrupted"
 
-/** Records how a stream ended, from its finalizer. */
 const recordExit =
   (exits: Array<ExitTag>) =>
   <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
@@ -154,11 +137,7 @@ interface Collector {
   interrupted: number
 }
 
-/**
- * A sink recording every chunk. `delay(i)` is slept after receiving chunk
- * `i`; once `holdAfter` bytes were received the sink blocks until `release`
- * completes, signalling `held` first.
- */
+/** Blocks once `holdAfter` bytes were received, until `release` completes. */
 const collect = (
   collector: Collector,
   options: {
@@ -214,14 +193,11 @@ const makeCollector = (): Collector => ({
 })
 
 /**
- * Waits until `read` has not changed for `quietPolls` consecutive polls and
- * returns its value. A fast producer that keeps going advances by megabytes
- * per poll, so an unchanged counter means it is blocked (or done, which the
- * caller tells apart). Bounded so a broken run fails instead of hanging.
+ * A running producer advances by megabytes per poll, so an unchanged counter
+ * means it is blocked or done.
  */
 const awaitQuiescent = (read: () => number) =>
   Effect.gen(function* () {
-    // 6 quiet polls of 50 ms; gives up after 20 s.
     let last = read()
     let quiet = 0
     for (let poll = 0; poll < 400; poll++) {
@@ -255,9 +231,7 @@ const pcmCopy = (
 const pace = (millis: number) => () => Duration.millis(millis)
 
 describe("producer/consumer rate matrix", () => {
-  // 4 MiB is 64x a Linux pipe buffer (macOS: 16-64 KiB), so the pipes fill
-  // and drain repeatedly whichever side is slower. Delays add roughly
-  // 2 ms x ~70 input chunks and 1 ms per output chunk.
+  // Far larger than a pipe buffer, so the pipes fill and drain repeatedly.
   const TOTAL = 4 * MiB
   const cases = [
     { name: "fast producer, fast consumer", producer: 0, consumer: 0 },
@@ -310,8 +284,7 @@ it.live.skipIf(canMissInputEnd)(
   () =>
     live(
       Effect.gen(function* () {
-        // Far more than every buffer between producer and sink combined
-        // (Node stream buffers, two pipes, ffmpeg's demux/mux queues).
+        // More than every buffer between producer and sink combined.
         const TOTAL = 32 * MiB
         const probe = makeProbe()
         const collector = makeCollector()
@@ -327,10 +300,8 @@ it.live.skipIf(canMissInputEnd)(
         )
         yield* Deferred.await(held)
         const stalledAt = yield* awaitQuiescent(() => probe.pulled)
-        // The producer is parked, not finished, while the sink is blocked.
         expect(probe.completed).toBe(false)
         expect(stalledAt).toBeLessThan(TOTAL)
-        // Only the first chunk(s) reached the sink before it blocked.
         const receivedWhileHeld = collector.received
         expect(receivedWhileHeld).toBeLessThan(stalledAt)
         expect(fiber.pollUnsafe()).toBeUndefined()
@@ -345,11 +316,7 @@ it.live.skipIf(canMissInputEnd)(
   30_000
 )
 
-/**
- * Runs ffmpeg through a transparent wrapper that records its PID and then
- * `exec`s the real ffmpeg from `PATH`, so the recorded PID is the ffmpeg
- * process itself.
- */
+/** The wrapper `exec`s ffmpeg, so the recorded pid is ffmpeg's. */
 const pidTrackingFFmpeg = Effect.fnUntraced(function* (
   forceKillAfter: Duration.Input = "250 millis"
 ) {
@@ -381,11 +348,6 @@ const isAlive = (pid: number): boolean => {
   }
 }
 
-/**
- * Interrupts a run and returns its exit, bounded well above the wrapper's
- * `forceKillAfter`. ffmpeg ignores SIGTERM while blocked writing to a full
- * output pipe, so a stalled consumer is stopped by the SIGKILL escalation.
- */
 const cancel = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Fiber.interrupt(fiber).pipe(
     Effect.andThen(Fiber.await(fiber)),
@@ -398,7 +360,6 @@ const cancel = <A, E>(fiber: Fiber.Fiber<A, E>) =>
 const expectInterruptedOnly = (exit: Exit.Exit<unknown, unknown>) => {
   expect(Exit.isFailure(exit)).toBe(true)
   if (Exit.isFailure(exit)) {
-    // A cancelled run reports no PipeError/EPIPE or other spurious failure.
     expect(Cause.pretty(exit.cause)).not.toMatch(/PipeError|EPIPE/)
     expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   }
@@ -422,9 +383,8 @@ describe("cancellation", () => {
           const probe = makeProbe()
           const collector = makeCollector()
           const flowing = yield* Deferred.make<void>()
-          // 2 MiB, then the producer waits forever for more data. ffmpeg
-          // holds a few hundred KiB while its input stalls, so the payload
-          // must exceed that for bytes to reach the sink before cancelling.
+          // ffmpeg holds a few hundred KiB while its input stalls, so the
+          // payload must exceed that.
           const parked: Array<ExitTag> = []
           const source = Stream.concat(
             payloadSource(probe, { total: 2 * MiB }),
@@ -440,7 +400,6 @@ describe("cancellation", () => {
               )
             ).pipe(Effect.provide(ffmpeg.layer))
           )
-          // Bytes made it through ffmpeg: it runs and drained the producer.
           yield* Deferred.await(flowing)
           yield* awaitQuiescent(() => collector.received)
           const [pid] = yield* ffmpeg.pids
@@ -538,7 +497,7 @@ describe("cancellation", () => {
       withPlatform(
         Effect.gen(function* () {
           const ffmpeg = yield* pidTrackingFFmpeg()
-          // Interrupt points from "before spawn completes" to "mid-stream".
+          // From before the spawn completes to mid-stream.
           const delays = [0, 1, 2, 5, 10, 20, 50, 100, 200]
           for (const millis of delays) {
             const probe = makeProbe()
@@ -555,11 +514,9 @@ describe("cancellation", () => {
             const exit = yield* cancel(fiber)
             expectInterruptedOnly(exit)
             expectPayloadPrefix(collector)
-            // A source that was started has been finalized exactly once.
             expect(probe.exits.length).toBeLessThanOrEqual(1)
             if (probe.chunks > 0) expect(probe.exits).toEqual(["interrupted"])
           }
-          // Every wrapper that got to record a PID is gone.
           for (const pid of yield* ffmpeg.pids) {
             expect(isAlive(pid)).toBe(false)
           }
@@ -580,8 +537,6 @@ it.live(
         const dir = yield* fs.makeTempDirectoryScoped()
         const probe = makeProbe()
         const sourceError = new Error("source failed")
-        // A file output never blocks ffmpeg, which drains the payload and
-        // then waits to read more when the producer fails.
         const source = Stream.concat(
           payloadSource(probe, { total: 1 * MiB }),
           Stream.fromEffect(
@@ -616,8 +571,6 @@ it.live(
         const dir = yield* fs.makeTempDirectoryScoped()
         // Probing stops early, so ffmpeg reads both inputs right away.
         const pcm = opts({ ...PCM, probesize: 32, analyzeduration: 0 })
-        // Once ffmpeg consumed it, the mapped input interrupts itself; the
-        // other one is still being cleaned up when ffmpeg could finish.
         const mapped = Input.fromStream(
           Stream.concat(
             payloadSource(makeProbe(), { total: 192_000 }),
@@ -661,8 +614,7 @@ describe("FFmpeg exits before an infinite producer ends", () => {
           for (let attempt = 0; attempt < 5; attempt++) {
             const probe = makeProbe()
             const collector = makeCollector()
-            // Re-encoding (lossless for s16le) lets ffmpeg trim at sample
-            // precision: 0.5 s at 48 kHz stereo = 24 000 frames x 4 bytes.
+            // 0.5 s at 48 kHz stereo = 24 000 frames x 4 bytes.
             yield* FFmpeg.run(
               Command.make({
                 inputs: [Input.fromStream(payloadSource(probe), opts(PCM))],
@@ -725,10 +677,8 @@ describe("FFmpeg exits before an infinite producer ends", () => {
     30_000
   )
 
-  // ffmpeg 7 does not exit while its demuxer is blocked reading a pipe, even
-  // once -t is satisfied, so a producer that never emits again keeps the run
-  // alive. A slow producer unblocks it; the runner must then stop the
-  // producer while it is idle between chunks.
+  // ffmpeg 7 does not exit while blocked reading a pipe, even once `-t` is
+  // satisfied, so the producer has to keep emitting.
   it.live(
     "-t while the producer is idle between slow chunks",
     () =>
@@ -736,7 +686,6 @@ describe("FFmpeg exits before an infinite producer ends", () => {
         Effect.gen(function* () {
           const probe = makeProbe()
           const collector = makeCollector()
-          // About one second of audio at once, then a chunk every 100 ms.
           const source = payloadSource(probe, {
             delay: () =>
               probe.pulled >= 192_000 ? Duration.millis(100) : undefined
@@ -767,9 +716,7 @@ describe("multiple descriptors with asymmetric rates", () => {
     () =>
       live(
         Effect.gen(function* () {
-          // Ten seconds of audio each: 1 920 000 bytes at 48 kHz stereo and
-          // 160 000 bytes at 8 kHz mono. The large stream has a fast producer
-          // and a slow consumer; the small one the opposite.
+          // Ten seconds of audio each.
           const LARGE = 1_920_000
           const SMALL = 160_000
           const largeProbe = makeProbe()
@@ -845,8 +792,6 @@ describe("multiple descriptors with asymmetric rates", () => {
             )
           )
           yield* Deferred.await(held)
-          // The held branch stalls the shared demuxer, and with it the
-          // producer and the fast branch.
           yield* awaitQuiescent(() => probe.pulled + fast.received)
           expect(probe.completed).toBe(false)
           expect(fast.received).toBeLessThan(TOTAL)
@@ -973,7 +918,6 @@ describe("stream outputs", () => {
             ).pipe(Effect.provide(ffmpeg.layer))
           )
           yield* Deferred.await(held)
-          // ffmpeg is now blocked writing to the full output pipe.
           yield* awaitQuiescent(() => probe.pulled)
           const [pid] = yield* ffmpeg.pids
           expect(isAlive(pid!)).toBe(true)

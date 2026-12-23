@@ -73,7 +73,6 @@ describe("Options", { concurrent: false }, () => {
       "-t",
       "100:00:00.000"
     ])
-    // Microseconds are ffmpeg's time base; finer precision is truncated.
     expect(
       Options.startTime(Duration.micros(1_500_250n)).getArgs(refs)
     ).toEqual(["-ss", "00:00:01.500250"])
@@ -126,7 +125,6 @@ describe("Options", { concurrent: false }, () => {
         Temporal.Duration.from({ minutes: 1, seconds: 30, milliseconds: 500 })
       ).getArgs(refs)
     ).toEqual(["-t", "00:01:30.500"])
-    // Days have no time object counterpart and are 24 hours without a date.
     expect(
       Options.startTime(Temporal.Duration.from({ days: 1, hours: 2 })).getArgs(
         refs
@@ -153,7 +151,6 @@ describe("Options", { concurrent: false }, () => {
         })
       ).getArgs(refs)
     ).toEqual(["-ss", "9007199254.740993"])
-    // Nanoseconds are truncated toward zero, like Effect durations.
     expect(
       Options.startTime(
         Temporal.Duration.from({ seconds: 20_000_000, nanoseconds: 999 })
@@ -274,10 +271,8 @@ describe("Options", { concurrent: false }, () => {
       "-filter_complex",
       "scale=w=640:h=360"
     ])
-    // A disabled graph, as in `enabled && graph`, omits the option.
     const enabled = false as boolean
     expect(Options.filterComplex(enabled && graph).getArgs(refs)).toEqual([])
-    // Several filters form a chain; one filter stands alone.
     expect(
       Options.videoFilter(Filter.scale({ w: 640 }), Filter.hflip()).getArgs(
         refs
@@ -289,7 +284,6 @@ describe("Options", { concurrent: false }, () => {
     expect(
       Options.videoFilter("scale=640:360", Filter.hflip()).getArgs(refs)
     ).toEqual(["-vf", "scale=640:360,hflip"])
-    // Every token of an argument is a filter of the chain, alone or not.
     const fragments = Options.make("scale=640:360", "hflip")
     expect(Options.videoFilter(fragments).getArgs(refs)).toEqual([
       "-vf",
@@ -415,7 +409,6 @@ describe("Options", { concurrent: false }, () => {
       "10"
     ])
 
-    // Numbers and strings are FFmpeg's own syntax and pass through unchanged.
     expect(
       Options.hls({ hls_time: 0.5, timeout: "00:00:05" }).getArgs(refs)
     ).toEqual(["-f", "hls", "-hls_time", "0.5", "-timeout", "00:00:05"])

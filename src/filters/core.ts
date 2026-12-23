@@ -11,17 +11,13 @@ import { Label } from "./label.ts"
 
 export type OptionValue = string | number | boolean | Argument
 
-/**
- * Value of a typed helper's time option: durations and time objects render as
- * seconds there.
- */
+/** Durations and time objects render as seconds. */
 export type TimeOptionValue = OptionValue | TimeObject | DurationValue
 
 export interface Options {
   [key: string]: OptionValue
 }
 
-/** A link label, or the name or input stream to make one from. */
 export type LabelLike = string | StreamReference | StreamTrackReference | Label
 
 export type Labels = {
@@ -41,11 +37,9 @@ const escapeLayer = (value: string, special: RegExp): string =>
     .replace(boundaryWhitespace, (run) => run.replace(/./gs, "\\$&"))
 
 /**
- * A typed filter helper whose `Known` keys are hints, not a closed set: FFmpeg
- * decides which options exist, so any other key passes through as a raw value.
- * Extra keys are typed through a mapped type because `Known & Options` would
- * reject time objects on known keys. The plain `Known` signature keeps typed
- * wrappers and `Parameters<typeof helper>` working.
+ * `Known` keys are hints: any other key passes through as a raw value. The
+ * mapped type is needed because `Known & Options` would reject time objects on
+ * known keys; the plain signature keeps `Parameters<typeof helper>` working.
  */
 export type OpenHelper<Known> = {
   <
@@ -59,10 +53,7 @@ export type OpenHelper<Known> = {
   (options?: Known, labels?: Labels): Filter
 }
 
-/**
- * A filter in FFmpeg filtergraph syntax:
- * `[inputs]filter_name=arguments[outputs]`.
- */
+/** `[inputs]name=options[outputs]` in FFmpeg's filtergraph syntax. */
 export class Filter extends Argument {
   protected readonly options: Readonly<Options>
   protected readonly inputs: ReadonlyArray<Label>
@@ -74,7 +65,6 @@ export class Filter extends Argument {
     labels: Labels = {}
   ) {
     super()
-    // Copy so later changes to the caller's values cannot alter this value.
     this.options = { ...options }
     this.inputs = (labels.inputs ?? []).map(toLabel)
     this.outputs = (labels.outputs ?? []).map(toLabel)
@@ -83,23 +73,19 @@ export class Filter extends Argument {
   getArgs(refs: References): string[] {
     const filterParts: string[] = []
 
-    // Add input labels
     if (this.inputs.length > 0) {
       filterParts.push(
         this.inputs.map((input) => `[${input.getLabel(refs)}]`).join("")
       )
     }
 
-    // Add filter name
     filterParts.push(this.name)
 
-    // Add options
     const optionStrings = this.buildOptions(refs)
     if (optionStrings.length > 0) {
       filterParts.push(`=${optionStrings.join(":")}`)
     }
 
-    // Add output labels
     if (this.outputs.length > 0) {
       filterParts.push(
         this.outputs.map((output) => `[${output.getLabel(refs)}]`).join("")
@@ -113,23 +99,20 @@ export class Filter extends Argument {
     const options: string[] = []
 
     for (const [key, value] of Object.entries(this.options)) {
-      // An optional key set to undefined means "not set", as in the helpers.
       if (value === undefined) continue
       if (value instanceof TimeArgument) {
         // A timestamp's colons would otherwise split the option.
         options.push(`${key}=${this.escapeFilterValue(value.getArgs()[0]!)}`)
       } else if (value instanceof Argument) {
-        // Other arguments are raw fragments, spliced in unescaped.
+        // Raw fragments, spliced in unescaped.
         const args = value.getArgs(refs)
         options.push(`${key}=${args.join(":")}`)
       } else if (typeof value === "boolean") {
-        // A bare key is parsed as a positional value, so spell booleans out.
+        // FFmpeg parses a bare key as a positional value.
         options.push(`${key}=${value ? 1 : 0}`)
       } else if (typeof value === "object" || typeof value === "function") {
-        // Helpers convert time values only on their known time keys. Options
-        // passed as a variable skip excess-property checks, so a Duration or
-        // time object can reach any other key, where its string form (e.g.
-        // "2000 millis") would be misread by FFmpeg.
+        // For example a Duration on a key that is not a known time key; FFmpeg
+        // would misread its string form.
         throw new TypeError(
           `Filter option "${key}" must be a string, number, boolean or ffmpegu argument`
         )
@@ -141,28 +124,19 @@ export class Filter extends Argument {
     return options
   }
 
-  /**
-   * Escape special characters in filter values according to FFmpeg filtergraph syntax
-   */
   protected escapeFilterValue(value: string): string {
-    // FFmpeg parses the graph first, then each filter's option values. Escape
-    // both layers so graph parsing does not consume the option-level escapes.
-    // Arguments go directly to the process, so no shell escaping is needed.
+    // FFmpeg parses the graph first, then each option value, so both layers are
+    // escaped. No shell is involved.
     return escapeLayer(escapeLayer(value, /[\\':]/g), /[\\'[\],;]/g)
   }
 }
 
-/** Build any filter by name. */
 export const make = (
   name: string,
   options?: Options,
   labels?: Labels
 ): Filter => new Filter(name, options, labels)
 
-/**
- * @internal Typed helper for the filter `name`. Durations and time objects on
- * `timeKeys` render as seconds.
- */
 export const helper =
   <Known extends object>(
     name: string,

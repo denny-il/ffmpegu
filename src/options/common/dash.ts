@@ -12,13 +12,10 @@ export type DashFragType =
 
 export type DashMpdProfile = "dash" | "dvb_dash" | ({} & string)
 
-// write_prft is a boolean option; "auto" (the default) follows `ldash`.
+// `"auto"`, the default, follows `ldash`.
 export type DashWritePrft = "auto" | ({} & string)
 
-/**
- * Typed hints for FFmpeg's DASH muxer options, verified against FFmpeg 6.1–9.0.
- * Other keys pass through unchanged.
- */
+/** Hints, not a closed set: other keys pass through unchanged. */
 export type DashOptions = {
   adaptation_sets?: string
   dash_segment_type?: DashSegmentType
@@ -58,7 +55,7 @@ export type DashOptions = {
   write_prft?: DashWritePrft | boolean | number
 }
 
-// AV_OPT_TYPE_DURATION options, where time objects are converted to seconds.
+// FFmpeg's `AV_OPT_TYPE_DURATION` options.
 const durationKeys = [
   "frag_duration",
   "seg_duration",

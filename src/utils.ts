@@ -9,8 +9,8 @@ export type TimeObject = {
 }
 
 /**
- * `Temporal.Duration` when the TypeScript lib declares `Temporal`, otherwise
- * `never`, so the declarations also compile without `esnext.temporal`.
+ * `never` without `Temporal` in the TypeScript lib, so that the declarations
+ * still compile.
  */
 export type TemporalDuration = typeof globalThis extends {
   Temporal: { Duration: new (...args: any[]) => infer T }
@@ -18,7 +18,6 @@ export type TemporalDuration = typeof globalThis extends {
   ? T
   : never
 
-/** Converted when the command is compiled, so invalid values fail there. */
 export type DurationValue = Duration.Duration | TemporalDuration
 
 const MS_IN_SECOND = 1_000
@@ -33,8 +32,7 @@ const NS_IN_SECOND = 1_000_000_000n
 const NS_IN_MINUTE = 60n * NS_IN_SECOND
 const NS_IN_HOUR = 60n * NS_IN_MINUTE
 const NS_IN_DAY = 24n * NS_IN_HOUR
-// FFmpeg's av_parse_time reads at most four hour digits in HH:MM:SS, so
-// longer values render as decimal seconds, which it parses exactly.
+// FFmpeg reads at most four hour digits in `HH:MM:SS`.
 const MAX_TIMESTAMP_HOURS = 9_999
 
 export const isTimeObject = (value: unknown): value is TimeObject =>
@@ -43,10 +41,8 @@ export const isTimeObject = (value: unknown): value is TimeObject =>
   !Array.isArray(value) &&
   !("getArgs" in value)
 
-// Native getters throw for anything without Temporal.Duration's internal
-// slots, so they recognise Durations from other realms (where `instanceof`
-// fails) and reject lookalike objects and proxies. The getter is always
-// invoked with `.call(value)`.
+// The native getter recognises Durations from other realms, and throws for
+// lookalikes and proxies.
 // oxlint-disable-next-line typescript/unbound-method
 const temporalDurationSign = Object.getOwnPropertyDescriptor(
   Temporal.Duration.prototype,
@@ -62,8 +58,7 @@ const isTemporalDuration = (value: object): value is Temporal.Duration => {
   }
 }
 
-// `isDuration` probes with `in`, which a proxy's `has` trap may make throw.
-// Such a value is not an Effect Duration, and builders must not throw.
+// A proxy's `has` trap may throw, and builders must not.
 const isEffectDuration = (value: object): value is Duration.Duration => {
   try {
     return Duration.isDuration(value)
@@ -72,11 +67,7 @@ const isEffectDuration = (value: object): value is Duration.Duration => {
   }
 }
 
-/**
- * Must be checked before `isTimeObject`, which both kinds also satisfy:
- * `Temporal.Duration` even has the time object's fields. The native check
- * runs first because it never consults the prototype chain.
- */
+/** Must be checked before `isTimeObject`, which both kinds also satisfy. */
 export const isDurationValue = (value: unknown): value is DurationValue =>
   typeof value === "object" &&
   value !== null &&
@@ -114,13 +105,12 @@ const timeObjectToMilliseconds = (t: TimeObject): number => {
   )
 }
 
-// FFmpeg parses a time's magnitude into an int64 before applying the sign,
-// so -2^63 µs is out of range as well.
+// FFmpeg parses the magnitude before the sign, so -2^63 is out of range too.
 const MAX_MICROSECONDS = 9_223_372_036_854_775_807n
 
 /**
- * ffmpeg's time base is microseconds; finer precision is truncated. A number
- * is a time object's total, already truncated to milliseconds.
+ * FFmpeg's time base; finer precision is truncated. A number is in
+ * milliseconds.
  */
 const toMicroseconds = (value: DurationValue | number): bigint => {
   const microseconds =
@@ -143,15 +133,13 @@ const millisecondsToMicroseconds = (milliseconds: number): bigint => {
 }
 
 const durationToMicroseconds = (value: DurationValue): bigint => {
-  // Same order as `isDurationValue`: anything else is an Effect Duration.
   if (!isTemporalDuration(value)) {
     if (!Duration.isFinite(value)) {
       throw new RangeError("A time value must be a finite Duration.")
     }
     return Duration.toNanosUnsafe(value) / 1_000n
   }
-  // `from` copies the internal slots into this realm's Duration, so the
-  // fields below come from native getters even for foreign Durations.
+  // Copied into this realm, so that the fields below come from native getters.
   const d = Temporal.Duration.from(value)
   // Calendar units have no fixed length without a reference date.
   if (d.years !== 0 || d.months !== 0 || d.weeks !== 0) {
@@ -159,9 +147,7 @@ const durationToMicroseconds = (value: DurationValue): bigint => {
       `A Temporal.Duration time value cannot contain years, months, or weeks: ${d.toString()}`
     )
   }
-  // `total()` returns a number, which rounds beyond 2^53 units. The fields
-  // are integers sharing one sign, so their bigint sum is exact. Days are 24
-  // hours without a reference date.
+  // `total()` returns a number, which rounds beyond 2^53.
   const nanoseconds =
     BigInt(d.days) * NS_IN_DAY +
     BigInt(d.hours) * NS_IN_HOUR +
@@ -170,17 +156,12 @@ const durationToMicroseconds = (value: DurationValue): bigint => {
     BigInt(d.milliseconds) * 1_000_000n +
     BigInt(d.microseconds) * 1_000n +
     BigInt(d.nanoseconds)
-  // Bigint division truncates toward zero, matching Effect durations and
-  // keeping negative values symmetric with positive ones.
   return nanoseconds / 1_000n
 }
 
 const pad = (n: bigint, length: number) => String(n).padStart(length, "0")
 
-/**
- * `[-]HH:MM:SS.mmm`, or `.uuuuuu` with sub-millisecond precision. Beyond
- * 9999 hours, `[-]S.mmm` or `[-]S.uuuuuu` with the same fraction.
- */
+/** Beyond 9999 hours, decimal seconds with the same fraction. */
 const formatTimestamp = (microseconds: bigint): string => {
   const sign = microseconds < 0n ? "-" : ""
   const absolute = microseconds < 0n ? -microseconds : microseconds
@@ -196,7 +177,6 @@ const formatTimestamp = (microseconds: bigint): string => {
   return `${sign}${pad(h, 2)}:${pad(m, 2)}:${pad(s, 2)}.${digits}`
 }
 
-/** Decimal seconds without trailing zeros, like `String(seconds)`. */
 const formatSeconds = (microseconds: bigint): string => {
   const sign = microseconds < 0n ? "-" : ""
   const absolute = microseconds < 0n ? -microseconds : microseconds
@@ -204,13 +184,10 @@ const formatSeconds = (microseconds: bigint): string => {
   return `${sign}${absolute / US_IN_SECOND}${fraction && `.${fraction}`}`
 }
 
-/**
- * A single time value. Filters escape it like a string, unlike other
- * arguments, whose rendered values are spliced into the filter unescaped.
- */
+/** Filters escape it like a string, but splice other arguments in unescaped. */
 export class TimeArgument extends Argument {
-  // Time objects are mutable, so their total is captured here, matching how
-  // option bundles copy their inputs. Validation still waits for compile.
+  // Captured now, as time objects are mutable; validated when the command
+  // compiles.
   private readonly value: DurationValue | number
 
   constructor(
@@ -246,8 +223,7 @@ export const resolveSecondsOptions = <
   for (const key of keys) {
     const value = resolved[key]
 
-    // Filter options such as fps.start_time require seconds, not HH:MM:SS,
-    // and muxer durations such as hls_time take seconds as well.
+    // These take seconds, not `HH:MM:SS`.
     if (isDurationValue(value) || isTimeObject(value)) {
       resolved[key] = secondsArgument(value) as ResolvedTimeOptions<T, K>[K]
     } else if (typeof value === "number") {

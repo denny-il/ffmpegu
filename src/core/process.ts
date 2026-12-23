@@ -18,20 +18,15 @@ export const DEFAULT_FORCE_KILL_AFTER = "5 seconds"
 export const DEFAULT_STDERR_TAIL_BYTES = 64 * 1024
 
 export interface ProcessExit {
-  /** `null` when the platform reported no exit code (signal termination). */
+  /** `null` when the process was terminated by a signal. */
   readonly exitCode: number | null
-  /** The platform error reported instead of an exit code. */
   readonly cause?: unknown
-  /** Defects reported along with it, to be kept. */
   readonly reasons: ReadonlyArray<Cause.Die>
 }
 
 /**
- * Waits for the process to exit. The platform fails `exitCode` when the
- * process was terminated by a signal; that is reported as a `null` exit code
- * with the original error, without interpreting its message. Defects of the
- * same cause are kept; a cause without typed failure (only defects or
- * interruptions) propagates unchanged.
+ * The platform fails `exitCode` after a signal; that becomes a `null` exit
+ * code.
  */
 export const awaitExit = (
   handle: ChildProcessHandle
@@ -40,7 +35,6 @@ export const awaitExit = (
     Effect.map((exitCode): ProcessExit => ({ exitCode, reasons: [] })),
     Effect.catchCause((cause) => {
       const failure = cause.reasons.find(Cause.isFailReason)
-      // Without a typed failure the cause holds only defects/interruptions.
       if (failure === undefined)
         return Effect.failCause(cause as Cause.Cause<never>)
       return Effect.succeed<ProcessExit>({
@@ -52,17 +46,14 @@ export const awaitExit = (
   )
 
 /**
- * Records the exit code on the current span if the handle already reports
- * it. Called once cleanup has terminated the process. A code not reported yet
- * (the process is still running, or the spawner reports it later) is not
- * awaited, as that could delay teardown; it is not recorded, nor is a signal
- * exit. Never fails: tracing must not change the outcome.
+ * Never waits for an exit code and never fails: tracing must not delay or
+ * change the outcome.
  */
 export const annotateExitCode = (
   handle: ChildProcessHandle
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    // Started immediately, so an exit code already known is read synchronously.
+    // Started immediately, so that a known exit code is read synchronously.
     const reader = yield* Effect.forkDetach(handle.exitCode, {
       startImmediately: true
     })
@@ -76,7 +67,6 @@ export const annotateExitCode = (
     }
   }).pipe(Effect.ignoreCause)
 
-/** Drains a library-owned output stream into a bounded tail. */
 export const drainToTail = (
   stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
   fd: number,
@@ -100,9 +90,8 @@ const EXPECTED_CLOSE_CODES: ReadonlySet<unknown> = new Set([
 ])
 
 /**
- * Whether a write to a library-owned input descriptor failed because the
- * process closed its end, which is normal when ffmpeg stops reading early
- * (e.g. `-t`, `-frames`). Only the original errno-style `code` is inspected.
+ * The process closed its end, which is normal when ffmpeg stops reading early
+ * (`-t`, `-frames`).
  */
 export const isClosedByReader = (error: unknown): boolean => {
   if (!PlatformError.isPlatformError(error)) return false
@@ -116,17 +105,11 @@ export const isClosedByReader = (error: unknown): boolean => {
 }
 
 /**
- * The file name of a binary, for span attributes: a configured path can
- * reveal more than the executable.
+ * For span attributes: a configured path can reveal more than the executable.
  */
 export const executableName = (binary: string): string =>
   binary.slice(binary.lastIndexOf("/") + 1)
 
-/**
- * An invalid service option. Programmatic options are programmer errors (see
- * {@link orDieInvalid}); configured ones are recoverable (see
- * {@link validatedConfig}).
- */
 export class InvalidOption {
   readonly _tag = "InvalidOption"
   constructor(
@@ -139,7 +122,6 @@ export class InvalidOption {
   }
 }
 
-/** Validates a byte limit: a non-negative safe integer or a byte size. */
 export const byteLimit = (
   name: string,
   value: ByteSize.Input | undefined,
@@ -158,8 +140,6 @@ export const byteLimit = (
       )
 }
 
-// Nanoseconds per unit of each field `Duration.fromInput` reads from a
-// `DurationObject`.
 const NANOS_PER_UNIT = {
   weeks: 604_800e9,
   days: 86_400e9,
@@ -171,14 +151,9 @@ const NANOS_PER_UNIT = {
   nanoseconds: 1
 } as const
 
-// `Duration.fromInput` normalises with floating-point arithmetic. It reads NaN
-// as zero, sums the parts of a tuple or object (so parts of opposite sign, or
-// infinite ones, can cancel out) and rounds tiny values to zero. So no part
-// may be negative or NaN, checked before normalisation; the number `-0`
-// counts as zero. The parts of a tuple or object must also total at most a safe
-// integer of nanoseconds (about 104 days), so that whole-unit parts sum exactly
-// and a small part is not lost to a huge one. Single values are not summed, so
-// `"Infinity"` stays allowed.
+// `Duration.fromInput` reads NaN as zero and sums the parts of a tuple or
+// object in floating point, where parts can cancel out or get lost. So no part
+// may be negative or NaN, and the total must be a safe integer of nanoseconds.
 const isSafeInput = (input: Duration.Input): boolean => {
   switch (typeof input) {
     case "number":
@@ -186,8 +161,7 @@ const isSafeInput = (input: Duration.Input): boolean => {
     case "bigint":
       return input >= 0n
     case "string":
-      // Parsing the numeric part could underflow to `-0`, so a leading `-`
-      // is rejected, even in `"-0 seconds"`.
+      // Parsing could underflow to `-0`, so even `"-0 seconds"` is rejected.
       return !input.startsWith("-")
   }
   if (Duration.isDuration(input)) return !Duration.isNegative(input)
@@ -206,17 +180,9 @@ const isSafeInput = (input: Duration.Input): boolean => {
     if (typeof value !== "number" || !(value >= 0)) return false
     total += value * nanos
   }
-  // Also rejects infinite parts.
   return total <= Number.MAX_SAFE_INTEGER
 }
 
-/**
- * Validates a non-negative duration option. Zero and `"Infinity"` are
- * allowed; negative values and NaN, which `Duration` would silently read as
- * zero, are not. The parts of a tuple or object must all be non-negative and
- * total at most `Number.MAX_SAFE_INTEGER` nanoseconds, as `Duration` sums
- * them in floating point.
- */
 export const durationOption = (
   name: string,
   value: Duration.Input | undefined,
@@ -231,7 +197,6 @@ export const durationOption = (
     : Effect.fail(new InvalidOption(name, value, "a non-negative duration"))
 }
 
-/** Invalid programmatic options make layer construction die. */
 export const orDieInvalid = <A, R>(
   self: Effect.Effect<A, InvalidOption, R>
 ): Effect.Effect<A, never, R> =>
@@ -250,10 +215,6 @@ const omitUndefined = <Options>(
         Object.entries(options).filter(([, field]) => field !== undefined)
       ) as unknown as Config.Wrap<Options>)
 
-/**
- * Unwraps configured options and validates them into settings, so that
- * invalid values fail as a `ConfigError` at the option's key.
- */
 export const validatedConfig = <Options, Settings>(
   options: Config.Wrap<Options>,
   validate: (options: Options) => Effect.Effect<Settings, InvalidOption>
@@ -273,47 +234,31 @@ export const validatedConfig = <Options, Settings>(
     )
   )
 
-/**
- * Maps the typed errors of a stream at the cause level. Unlike
- * `Stream.mapError`, which keeps only the first typed error, composite causes
- * keep every reason (other failures, defects, interruptions).
- */
+/** Unlike `Stream.mapError`, keeps every reason of a composite cause. */
 export const mapStreamErrors =
   <E, E2>(f: (error: E) => E2) =>
   <A, R>(self: Stream.Stream<A, E, R>): Stream.Stream<A, E2, R> =>
     Stream.catchCause(self, (cause) => Stream.failCause(Cause.map(cause, f)))
 
-/** Cause-level counterpart of `Effect.mapError`, see {@link mapStreamErrors}. */
 export const mapEffectErrors =
   <E, E2>(f: (error: E) => E2) =>
   <A, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E2, R> =>
     Effect.catchCause(self, (cause) => Effect.failCause(Cause.map(cause, f)))
 
-/**
- * Interrupts a supervised fiber (a no-op if it already completed) and waits
- * for it, including its finalizers.
- */
 export const settle = <A, E>(
   fiber: Fiber.Fiber<A, E>
 ): Effect.Effect<Exit.Exit<A, E>> =>
   Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)))
 
-/** `settle` for several fibers at once: their finalizers may wait for each other. */
+/** All at once: their finalizers may wait for each other. */
 export const settleAll = <A, E>(
   fibers: ReadonlyArray<Fiber.Fiber<A, E>>
 ): Effect.Effect<Array<Exit.Exit<A, E>>> =>
   Fiber.interruptAll(fibers).pipe(Effect.andThen(Fiber.awaitAll(fibers)))
 
 /**
- * The reasons of a settled fiber's exit, without interruptions.
- *
- * Fibers are settled by the supervisor once their outcome no longer matters
- * (the process exited, or another task failed), so interruptions at that
- * point are the supervisor's own and carry no information; that includes a
- * caller stream or callback interrupting itself after it stopped mattering.
- * Failures and defects, including ones raised by finalizers while being
- * interrupted, are kept. A caller interrupting itself while the process is
- * still running interrupts the run instead (see the supervisor).
+ * Leaves out interruptions: once fibers are settled, they are the supervisor's
+ * own.
  */
 export const failureReasons = <E>(
   exit: Exit.Exit<unknown, E>
@@ -329,10 +274,7 @@ const sameReason = (a: Cause.Reason<unknown>, b: Cause.Reason<unknown>) =>
       ? b._tag === "Die" && a.defect === b.defect
       : a._tag === b._tag
 
-/**
- * Concatenates reasons in order, dropping repeats of the same error or defect
- * (a reason can be observed both directly and through a settled fiber).
- */
+/** A reason can be observed both directly and through a settled fiber. */
 export const uniqueReasons = <E>(
   reasons: ReadonlyArray<Cause.Reason<E>>
 ): Array<Cause.Reason<E>> =>

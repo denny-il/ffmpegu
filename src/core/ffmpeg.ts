@@ -44,10 +44,8 @@ import { execute, type Settings } from "./supervisor.ts"
 
 export interface RunOptions<PE = never, PR = never> {
   /**
-   * Called serially with the latest progress block. Updates that arrive while
-   * a call is running are coalesced to the most recent one, so a slow
-   * callback never stalls media. On success the last pending update is
-   * delivered and awaited; failures of the callback fail the run.
+   * Called serially. Updates arriving during a call are coalesced to the
+   * latest, so a slow callback never stalls media. Its failure fails the run.
    */
   readonly onProgress?:
     | ((progress: Progress) => Effect.Effect<unknown, PE, PR>)
@@ -56,56 +54,39 @@ export interface RunOptions<PE = never, PR = never> {
 
 export interface StartOptions {
   /**
-   * Whether ffmpeg reports progress to `running.progress`. Defaults to
-   * `true`. With `false` the progress pipe is not set up, ffmpeg keeps
-   * printing its statistics to stderr, and `progress` is empty.
+   * Defaults to `true`. With `false`, `running.progress` is empty and ffmpeg
+   * prints its statistics to stderr.
    */
   readonly progress?: boolean | undefined
 }
 
 /**
- * A running ffmpeg process, returned by `FFmpeg.start`. It belongs to the
- * scope `start` ran in: closing the scope while it runs terminates ffmpeg and
- * releases the inputs, and a handle or reader used after that sees the run
- * interrupted.
+ * A running ffmpeg process. Closing the scope `start` ran in terminates it.
  *
- * Every caller-read output must be read, all of them concurrently: ffmpeg
- * stalls once the pipe of an output nobody reads is full, which includes
- * reading them one after the other.
+ * Read every caller-read output, all concurrently: ffmpeg stalls once the pipe
+ * of an unread output is full.
  *
- * A failure that neither `result` nor a `read` stream delivered by the time
- * the scope closes is raised as a defect then, since the scope may belong to
- * code whose error type does not mention it. A run that only failed because
- * a reader stopped early is not: the reader's owner stopped it.
+ * A failure delivered by neither `result` nor a `read` stream becomes a defect
+ * when the scope closes, unless a reader stopping early caused it.
  */
 export interface Running<E> {
   /**
-   * Progress blocks reported by ffmpeg. Reading is optional and never slows
-   * ffmpeg: a reader sees the latest update only (updates arriving while it
-   * is busy are coalesced) and one that starts late starts with the latest.
-   * Ends once the run ended, whatever its outcome; never fails. Empty with
-   * `{ progress: false }`.
+   * The latest update only, also for a reader that starts late. Never fails,
+   * and ends with the run.
    */
   readonly progress: Stream.Stream<Progress>
   /**
-   * The bytes of one of the command's `Output.toStream(...options)` outputs,
-   * one chunk in flight: a reader that stops pulling pauses ffmpeg. Ends once
-   * ffmpeg exited with code 0 and the whole run succeeded; otherwise fails
-   * with the cause `result` fails with, after the chunks already emitted.
-   *
-   * Each output can be read once; a second read, or an output that is not
-   * one of this command's, fails with `CommandError` (`StreamOutput`). A
-   * reader stopping before the end of its stream (by `Stream.take`, a
-   * failure or interruption) fails the run with `OutputError`
-   * (`ReaderStoppedEarly`) and terminates ffmpeg.
+   * The bytes of one `Output.toStream(...options)` output, readable once. A
+   * reader that stops pulling pauses ffmpeg; one that stops early fails the run
+   * with `ReaderStoppedEarly`. Ends only if the whole run succeeded, and fails
+   * like `result` otherwise.
    */
   readonly read: (
     output: ReadableOutput
   ) => Stream.Stream<Uint8Array, FFmpegError | E>
   /**
-   * Waits for the run: succeeds once ffmpeg exited with code 0 and every
-   * sink, function and caller-read output finished, otherwise fails with the
-   * run's failure. Can be awaited several times.
+   * Succeeds once ffmpeg exited with code 0 and every output was consumed. Can
+   * be awaited several times.
    */
   readonly result: Effect.Effect<
     RunResult,
@@ -114,50 +95,36 @@ export interface Running<E> {
 }
 
 export interface FFmpegConfig {
-  /** Binary name or path. Defaults to `"ffmpeg"`. */
+  /** Name or path. Defaults to `"ffmpeg"`. */
   readonly binary?: string | undefined
   /**
-   * Grace period after SIGTERM before SIGKILL. Defaults to 5 seconds. Must
-   * not be negative or NaN; `0` (or `-0`) escalates at once, `"Infinity"`
-   * never does. Strings with a leading `-` are rejected. Every element of a
-   * tuple and field of a duration object must be non-negative (mixed signs are
-   * rejected), with a total of at most `Number.MAX_SAFE_INTEGER` nanoseconds
-   * (about 104 days).
+   * Time between SIGTERM and SIGKILL, 5 seconds by default. `0` escalates at
+   * once, `"Infinity"` never. Must not be negative; the parts of a tuple or
+   * object may total about 104 days.
    */
   readonly forceKillAfter?: Duration.Input | undefined
-  /**
-   * Bytes of stderr kept for results and errors, as a byte count or a size
-   * such as `"64 KiB"`. Defaults to 64 KiB.
-   */
+  /** How much stderr to keep for results and errors. Defaults to 64 KiB. */
   readonly stderrTailBytes?: ByteSize.Input | undefined
 }
 
 export interface FFmpegService {
-  /**
-   * Start a command and return once ffmpeg has been spawned. Inputs,
-   * outputs and progress are supervised in the background until the run
-   * ends or the scope closes; see {@link Running}.
-   */
+  /** Returns once ffmpeg has been spawned; see {@link Running}. */
   readonly start: <E, R>(
     command: Command<E, R>,
     options?: StartOptions
   ) => Effect.Effect<Running<E>, CommandError | SpawnError, R | Scope.Scope>
   /**
-   * Run a command to its end. Fails before spawning with `CommandError`
-   * (`StreamOutput`) if the command has an `Output.toStream(...options)`
-   * output, which nothing would read.
+   * Fails with `CommandError` if the command has an output for the caller to
+   * read.
    */
   readonly run: <E, R, PE = never, PR = never>(
     command: Command<E, R>,
     options?: RunOptions<PE, PR>
   ) => Effect.Effect<RunResult, FFmpegError | E | PE, R | PR>
   /**
-   * Run a command, emitting the bytes of `output`, its only
-   * `Output.toStream(...options)` output, as the consumer pulls them. ffmpeg
-   * starts when the stream is pulled, again for every consumption. The stream
-   * ends once ffmpeg exited successfully; it fails like `run` after the
-   * chunks already emitted. Ending consumption early terminates ffmpeg and
-   * releases the inputs.
+   * Emits the bytes of `output`, the command's only caller-read output. ffmpeg
+   * starts when the stream is pulled, again for every consumption; ending
+   * consumption early terminates it.
    */
   readonly stream: <E, R, PE = never, PR = never>(
     command: Command<E, R>,
@@ -169,10 +136,7 @@ export interface FFmpegService {
 export class FFmpeg extends Context.Service<FFmpeg, FFmpegService>()(
   "ffmpegu/FFmpeg"
 ) {
-  /**
-   * Layer running `ffmpeg` through the provided `ChildProcessSpawner`.
-   * Invalid options are defects.
-   */
+  /** Invalid options are defects. */
   static layer = (
     options: FFmpegConfig = {}
   ): Layer.Layer<FFmpeg, never, ChildProcessSpawner> =>
@@ -182,9 +146,8 @@ export class FFmpeg extends Context.Service<FFmpeg, FFmpegService>()(
     )
 
   /**
-   * Like {@link FFmpeg.layer}, reading options from `Config`: either a
-   * `Config` of all options or a record of a `Config` per option. Invalid
-   * values fail with `ConfigError`.
+   * Like {@link FFmpeg.layer}, from `Config`: one for all options or one per
+   * option. Invalid values fail with `ConfigError`.
    */
   static layerConfig = (
     options: Config.Wrap<FFmpegConfig>
@@ -194,7 +157,6 @@ export class FFmpeg extends Context.Service<FFmpeg, FFmpegService>()(
       Effect.flatMap(validatedConfig(options, toSettings), make)
     )
 
-  /** Start a command with the `FFmpeg` service from the context. */
   static start = <E, R>(
     command: Command<E, R>,
     options?: StartOptions
@@ -204,14 +166,12 @@ export class FFmpeg extends Context.Service<FFmpeg, FFmpegService>()(
     FFmpeg | R | Scope.Scope
   > => FFmpeg.use((ffmpeg) => ffmpeg.start(command, options))
 
-  /** Run a command with the `FFmpeg` service from the context. */
   static run = <E, R, PE = never, PR = never>(
     command: Command<E, R>,
     options?: RunOptions<PE, PR>
   ): Effect.Effect<RunResult, FFmpegError | E | PE, FFmpeg | R | PR> =>
     FFmpeg.use((ffmpeg) => ffmpeg.run(command, options))
 
-  /** Stream a command's output with the `FFmpeg` service from the context. */
   static stream = <E, R, PE = never, PR = never>(
     command: Command<E, R>,
     output: ReadableOutput,
@@ -244,11 +204,9 @@ const misuse = (count: number, message: string) =>
   new CommandError({ reason: new StreamOutput({ count, message }) })
 
 /**
- * Forks a run into its owning scope. Closing the scope before the outcome
- * was observed interrupts the run (if still running), which terminates ffmpeg
- * and releases the inputs, and then reports what the run failed with,
- * `report` deciding how. Forked and guarded without an interruption point in
- * between, so that no run escapes the finalizer; the run stays interruptible.
+ * If `owner` closes before the outcome was observed, the run is interrupted and
+ * `report` decides how its failure surfaces. Uninterruptible between fork and
+ * finalizer, so that no run escapes it.
  */
 const forkRun = <A>(
   owner: Scope.Scope,
@@ -266,7 +224,7 @@ const forkRun = <A>(
         Effect.gen(function* () {
           if (yield* Ref.get(observed)) return
           const reasons = failureReasons(yield* settle(fiber))
-          // Finalizers have no typed error channel; see `execute`.
+          // Finalizers have no typed error channel.
           if (reasons.length > 0) {
             yield* report(reasons) as Effect.Effect<void>
           }
@@ -276,11 +234,7 @@ const forkRun = <A>(
     })
   )
 
-/**
- * Awaits a run forked by `forkRun`, marking its outcome observed. `owner`, a
- * scope of the run's own, is closed then: nothing is left to report, and the
- * caller's scope would otherwise keep every finished run until it closes.
- */
+/** Closing `owner` makes the caller's scope let go of a finished run. */
 const awaitRun = <A>(
   fiber: Fiber.Fiber<A, unknown>,
   observed: Ref.Ref<boolean>,
@@ -298,11 +252,7 @@ const awaitRun = <A>(
     )
   )
 
-/**
- * The bytes of a caller-read output, then the run's outcome. Reaching the end
- * of the bytes is reported to the run, which only succeeds once every reader
- * got there.
- */
+/** The run only succeeds once every reader has signalled `ended`. */
 const readTarget = <E>(
   target: ReadTarget,
   outcome: Effect.Effect<unknown, E>
@@ -315,8 +265,8 @@ const readTarget = <E>(
   )
 
 /**
- * A progress update, or the end of the run. Both carry the latest update, so
- * that a reader whose buffer slid past the last one still sees it.
+ * Both kinds carry `latest`: a slow reader's buffer may have slid past the last
+ * update.
  */
 interface ProgressEvent {
   readonly latest: Progress | undefined
@@ -331,8 +281,8 @@ const isReaderStopped = (reason: Cause.Reason<unknown>) =>
 const make = Effect.fnUntraced(function* (settings: Settings) {
   const spawner = yield* ChildProcessSpawner
 
-  // A run gets a scope of its own inside the caller's. It is closed if `start`
-  // does not get to return a handle, as nobody could stop the run otherwise.
+  // The run's own scope is closed if `start` returns no handle, as nobody could
+  // stop the run otherwise.
   const start = (command: Command<unknown, unknown>, options?: StartOptions) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -349,7 +299,6 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
     options?: StartOptions
   ) {
     const compiled = yield* Effect.fromResult(command.compile())
-    // Latest event only, per reader; replayed to readers that start late.
     const progress =
       options?.progress === false
         ? undefined
@@ -392,7 +341,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
       )
     )
     const fiber = yield* forkRun(owner, run, observed, (reasons) => {
-      // A reader that stopped early stopped the run on its owner's behalf.
+      // The reader's owner stopped the run, so there is nothing to report.
       const unobserved = reasons.filter((reason) => !isReaderStopped(reason))
       return unobserved.length === 0
         ? Effect.void
@@ -407,7 +356,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
           )
     })
 
-    // A run that ends before spawning (it could not) fails `start` instead.
+    // The run ended without spawning, so `start` fails instead.
     yield* Effect.raceFirst(Deferred.await(spawned), Fiber.await(fiber))
     if (!(yield* Deferred.isDone(spawned))) {
       yield* Ref.set(observed, true)
@@ -431,8 +380,8 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
             )
           }
           claimed.add(target)
-          // Set once the run's outcome reached this reader. One interrupted
-          // while still waiting for it did not reach the end of its stream.
+          // An interruption while waiting for the outcome is not the end of the
+          // stream.
           let settled = false
           const outcome = result.pipe(
             Effect.onExit((exit) =>
@@ -533,15 +482,10 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
               : `The command has ${outputs.length} Output.toStream outputs for the caller to read; FFmpeg.stream reads one. Read several with FFmpeg.start, or pass a function to Output.toStream for the others.`
           )
         }
-        // A single chunk in flight: the forwarder waits for the consumer to
-        // take each chunk, so ffmpeg's writes are paced through the pipe.
         const target = yield* makeTarget(read.fd)
-        // Set once the consumer has read the run's outcome.
         const observed = yield* Ref.make(false)
-        // A consumer that stops before reading the outcome interrupts the
-        // run. Failures and cleanup defects it reports have no other
-        // observer, so they fail the stream, as they would fail a cancelled
-        // `run`.
+        // Failures and cleanup defects of a run its consumer stopped have no
+        // other observer, so they fail the stream.
         const fiber = yield* forkRun(
           yield* Effect.scope,
           execute(spawner, settings, compiled, {
@@ -567,8 +511,8 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
       })
     )
 
-  // The implementation is checked against `unknown` error/requirement types;
-  // callers get their own `E`/`R` back, which `execute` passes through.
+  // Checked against `unknown` errors and requirements; `execute` passes the
+  // caller's own through.
   return FFmpeg.of({
     start: start as FFmpegService["start"],
     run: run as FFmpegService["run"],
@@ -577,8 +521,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
 })
 
 /**
- * Span attributes of a run. Paths, URLs, argv and stderr can carry
- * credentials, so only the binary's file name and counts are recorded.
+ * Paths, URLs, argv and stderr can carry credentials and are never recorded.
  */
 const runAttributes = (
   settings: Settings,

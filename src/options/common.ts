@@ -7,15 +7,12 @@ import {
 } from "../utils.ts"
 import { type ArgValue, make } from "./core.ts"
 
-/**
- * Appended verbatim. Lowercase `m` is milli and lowercase `g`/`t` are rejected
- * by FFmpeg, so mega, giga, and tera are only offered uppercase.
- */
+/** FFmpeg reads a lowercase `m` as milli and rejects `g` and `t`. */
 export type BitrateUnit = "k" | "K" | "M" | "G" | "T"
 export type BitrateValue = string | number
 export type RateValue = string | number
 export type SizeValue = string
-/** Numbers are seconds. Arguments, such as `Time.seconds(d)`, pass through. */
+/** Numbers are seconds. */
 export type TimeValue = string | number | DurationValue | TimeObject | Argument
 
 const resolveTime = (value: TimeValue): ArgValue =>

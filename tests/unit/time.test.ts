@@ -19,7 +19,6 @@ describe("time adapters", () => {
       String.raw`atrim=start=00\\:01\\:01.500`
     ])
 
-    // Next to another option and labels, inside a graph.
     const graph = Filter.graph(
       Filter.chain(
         Filter.make(
@@ -52,7 +51,6 @@ describe("time adapters", () => {
         refs
       )
     ).toEqual(["-f", "hls", "-hls_time", "00:00:04.000"])
-    // Untyped keys get no automatic conversion, but take an adapter.
     expect(
       Options.dash({
         suggested_presentation_delay: Time.seconds(Duration.millis(2_500))

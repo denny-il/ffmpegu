@@ -3,16 +3,14 @@ import type { References } from "../types/index.ts"
 import type { Filter } from "./core.ts"
 
 /**
- * Filters applied in sequence, separated by commas in FFmpeg syntax. Raw
- * filter text and nested chains render as they are; every token of another
- * argument is a filter of the chain.
+ * Raw text renders as it is; every token of another argument is a filter of the
+ * chain.
  */
 export class Chain extends Argument {
   private readonly filters: ReadonlyArray<string | Argument>
 
   constructor(filters: ReadonlyArray<string | Argument>) {
     super()
-    // Copy so later changes to the caller's array cannot alter this value.
     this.filters = [...filters]
   }
 

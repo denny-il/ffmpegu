@@ -12,41 +12,32 @@ import type * as Cause from "effect/Cause"
 import { type ChildProcess, ChildProcessSpawner } from "effect/process"
 
 /**
- * In-memory stand-in for a spawned process. Tests drive it explicitly:
- * output descriptors are queues, input descriptors record what was written,
- * and the exit is a deferred completed by `exit`, `exitWithSignal` or `kill`.
+ * Tests drive the process: outputs are queues, and inputs record what was
+ * written.
  */
 export interface FakeProcess {
   readonly command: ChildProcess.StandardCommand
   readonly args: ChildProcess.StandardCommand["args"]
-  /** Bytes written to an input descriptor, by fd. */
   readonly written: (fd: number) => Effect.Effect<ReadonlyArray<number>>
-  /** The chunks written to an input descriptor, as the batches its sink received. */
+  /** As the batches the sink received. */
   readonly batches: (
     fd: number
   ) => Effect.Effect<ReadonlyArray<ReadonlyArray<Uint8Array>>>
-  /** Whether the input stream for `fd` reached its end (EOF was sent). */
   readonly inputEnded: (fd: number) => Effect.Effect<boolean>
-  /** Await the first write to `fd`. */
   readonly awaitWrite: (fd: number) => Effect.Effect<void>
-  /** Make further writes to `fd` fail as if the reader closed its end. */
   readonly closeInput: (fd: number, code?: string) => Effect.Effect<void>
-  /** Emit chunks on an output descriptor (stdout is fd 1 when piped, stderr fd 2), in one batch. */
+  /** In one batch. Stdout is fd 1 when piped, stderr fd 2. */
   readonly emit: (
     fd: number,
     ...chunks: Array<string | Uint8Array>
   ) => Effect.Effect<void>
-  /** End an output descriptor. */
   readonly endOutput: (fd: number) => Effect.Effect<void>
-  /** Fail an output descriptor with a platform error. */
   readonly failOutput: (fd: number) => Effect.Effect<void>
-  /** End all outputs and exit with the code. */
+  /** Also ends all outputs. */
   readonly exit: (code: number) => Effect.Effect<void>
-  /** Complete the exit wait with an arbitrary cause. */
   readonly exitWithCause: (
     cause: Cause.Cause<PlatformError.PlatformError>
   ) => Effect.Effect<void>
-  /** Exit without code, as the platform reports signal termination. */
   readonly exitWithSignal: () => Effect.Effect<PlatformError.PlatformError>
   readonly kills: Effect.Effect<
     ReadonlyArray<ChildProcess.KillOptions | undefined>
@@ -57,15 +48,11 @@ export interface FakeProcess {
 export interface FakeSpawnerOptions {
   /** Awaited after creating the process, before the spawn returns. */
   readonly spawnGate?: Effect.Effect<void>
-  /** Fail spawning with this error. */
   readonly spawnError?: PlatformError.PlatformError
-  /** Keep running when killed (a process ignoring SIGTERM). */
   readonly ignoreKill?: boolean
-  /** Replace the in-memory input sinks (e.g. with a platform adapter). */
   readonly inputSink?: (
     fd: number
   ) => Sink.Sink<void, Uint8Array, never, PlatformError.PlatformError>
-  /** Exit with this code when killed (a process handling SIGTERM). */
   readonly killExitCode?: number
 }
 
@@ -265,7 +252,6 @@ export const makeFakeSpawner = Effect.fnUntraced(function* (
   )
 
   return {
-    /** Awaits the next spawned process. */
     next: Queue.take(spawned),
     layer: Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner)
   }

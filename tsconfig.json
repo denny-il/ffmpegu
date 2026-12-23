@@ -3,26 +3,22 @@
 		"rootDir": "./src",
 		"outDir": "./dist",
 
-		// Enable latest features
 		"lib": ["ES2024", "ESNext.Temporal"],
 		"target": "es2024",
 		"module": "nodenext",
 		"moduleDetection": "force",
 		"allowJs": true,
 
-		// Bundler mode
 		"moduleResolution": "nodenext",
 		"rewriteRelativeImportExtensions": true,
 		"allowImportingTsExtensions": true,
 		"verbatimModuleSyntax": true,
 		"declaration": false,
 
-		// Best practices
 		"strict": true,
 		"skipLibCheck": true,
 		"noFallthroughCasesInSwitch": true,
 
-		// Some stricter flags (disabled by default)
 		"noUnusedLocals": false,
 		"noUnusedParameters": false,
 		"noPropertyAccessFromIndexSignature": false,

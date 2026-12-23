@@ -65,7 +65,6 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-/** Executable recording its pid, then replacing itself with the command. */
 const wrapper = (command: string) => {
   const file = `${dir}/bin-${fixtures++}`
   writeFileSync(
@@ -90,7 +89,6 @@ const stubborn = () => {
       `import { writeSync } from "node:fs"`,
       `process.on("SIGTERM", () => {})`,
       `setTimeout(() => process.exit(3), 20_000)`,
-      // Reported after the handler is installed; requires onProgress (fd 3).
       `writeSync(3, "progress=continue\\n")`,
       `setInterval(() => {}, 1_000)`
     ].join("\n")
@@ -98,7 +96,6 @@ const stubborn = () => {
   return wrapper(`'${process.execPath}' '${script}'`)
 }
 
-/** Installs its signal handler before reporting readiness or flooding stdout. */
 const stubbornProbe = (flood = false) => {
   const script = `${dir}/probe-${fixtures++}.mjs`
   const ready = `${script}.ready`
@@ -198,10 +195,6 @@ const live = <A, E>(
 const raw = Options.make({ f: "s16le", ar: 8000, ac: 1 })
 const chunk = () => new Uint8Array(1024 * 1024)
 
-/**
- * An endless source of 1 MiB chunks with a dying finalizer, signalling
- * `pulled` once its first chunk was produced.
- */
 const sibling = (
   pulled: Deferred.Deferred<void>,
   cleanups: { count: number },
@@ -280,7 +273,6 @@ it.live(
       stubborn(),
       Effect.gen(function* () {
         const pulled = yield* Deferred.make<void>()
-        // Sent by the child after it installed its SIGTERM handler.
         const reported = yield* Deferred.make<void>()
         const cleanups = { count: 0 }
         const failure = { kind: "source-error" }
@@ -344,7 +336,6 @@ it.live(
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        // SIGTERM is ignored; the configured escalation bounds the shutdown.
         expect(Date.now() - started).toBeLessThan(3_000)
         expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(
           true
@@ -358,7 +349,6 @@ it.live(
   20_000
 )
 
-/** Real ffmpeg with the default SIGKILL grace (5 seconds). */
 const withDefaultGrace = <A, E>(
   effect: Effect.Effect<A, E, FFmpeg>
 ): Effect.Effect<A, E> =>
@@ -368,7 +358,6 @@ const withDefaultGrace = <A, E>(
     )
   )
 
-/** Well under the default grace: the shutdown did not wait for SIGKILL. */
 const SHUTDOWN_BOUND = 3_000
 
 const openFds = () => readdirSync("/dev/fd").length
@@ -416,7 +405,6 @@ describe("abandoning a run with a sink output drains it instead of waiting for S
           )
         )
         yield* Deferred.await(received)
-        // Long enough for ffmpeg to fill the pipe and block writing.
         yield* Effect.sleep("200 millis")
 
         const started = Date.now()

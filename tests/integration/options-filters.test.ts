@@ -155,9 +155,8 @@ it.live(
         const fs = yield* FileSystem.FileSystem
         const dir = yield* fs.makeTempDirectoryScoped()
         const source = `${dir}/source.pcm`
-        // At 8 kHz one sample is 125 µs, and the ramp's first sample marks
-        // the trim position, so a timestamp split at its colons, or one that
-        // lost its microseconds, changes the result rather than only failing.
+        // The first sample marks the trim position, so a mangled timestamp
+        // changes the result.
         const pcm = Options.make({ f: "s16le", ar: 8000, ac: 1 })
         const read = (path: string) =>
           Effect.map(fs.readFile(path), (bytes) => ({
@@ -242,7 +241,6 @@ it.live(
           expect(trimmedPcm.first).toBeCloseTo(1.500125 / 4, 4)
         }
 
-        // 16x16 gray frames are 256 bytes; 1.5 s into 3 s at 10 fps leaves 15.
         const frames = `${dir}/frames.raw`
         yield* FFmpeg.run(
           Command.make({
@@ -514,8 +512,6 @@ it.live.skipIf(!hasDrawtext)(
           box: true,
           boxcolor: "red"
         }
-        // Boundary whitespace is trimmed by option parsing mid-filter and by
-        // graph parsing at the end of a filter, so cover both positions.
         for (const { name, text, last } of [
           { name: "special", text: String.raw`a,b;[c]\\'d:ok`, last: false },
           { name: "mid", text: " \t padded \t ", last: false },

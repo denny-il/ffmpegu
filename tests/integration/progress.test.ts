@@ -66,8 +66,6 @@ it.live(
       )
 
       yield* Deferred.await(firstStarted)
-      // EOF on the actual output pipe must arrive even while the first
-      // progress callback is parked. No simulated process or clock is used.
       yield* Deferred.await(mediaDone)
       expect(bytes).toBe(57_600_000)
       expect(updates).toHaveLength(1)

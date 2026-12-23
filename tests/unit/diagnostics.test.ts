@@ -216,15 +216,11 @@ describe("ByteTail", () => {
     tail.push(Uint8Array.of(5, 6, 7))
     expect(tail.bytes()).toEqual(Uint8Array.of(1, 2, 3, 4, 5, 6, 7))
 
-    // Wrap-around starts only once the buffer reached `limit`, so no growth
-    // follows it.
     tail.push(Uint8Array.of(8, 9, 10))
     expect(tail.bytes()).toEqual(Uint8Array.of(3, 4, 5, 6, 7, 8, 9, 10))
   })
 
   it("should match the end of everything written across growth and wrap-around", () => {
-    // Deterministic pseudo-random sizes and contents, including UTF-8
-    // continuation bytes, against a reference built by concatenation.
     let seed = 1
     const random = (bound: number) => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
@@ -257,9 +253,8 @@ describe("ByteTail", () => {
   })
 
   it("should keep a large tail of many small chunks in linear time", () => {
-    // ffmpeg writes stderr in pieces of a few hundred bytes. Evicting per
-    // chunk made this quadratic in the number of chunks kept: minutes rather
-    // than milliseconds at this limit, so the test timeout catches it.
+    // Evicting per chunk was quadratic here: minutes instead of milliseconds,
+    // so the test timeout catches it.
     const limit = 16 * 1024 * 1024
     const tail = new ByteTail(limit)
     const chunk = new Uint8Array(80)

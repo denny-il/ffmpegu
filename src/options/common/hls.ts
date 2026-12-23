@@ -31,10 +31,7 @@ export type HlsPlaylistType = "event" | "vod" | ({} & string)
 
 export type HlsSegmentType = "mpegts" | "fmp4" | ({} & string)
 
-/**
- * Typed hints for FFmpeg's HLS muxer options, verified against FFmpeg 6.1–9.0.
- * Other keys pass through unchanged.
- */
+/** Hints, not a closed set: other keys pass through unchanged. */
 export type HlsOptions = {
   hls_init_time?: TimeValue
   hls_time?: TimeValue
@@ -42,7 +39,7 @@ export type HlsOptions = {
   hls_delete_threshold?: number
   hls_start_number_source?: HlsStartNumberSource
   start_number?: number
-  /** An integer option: -1 (unset), 0, or 1. */
+  /** An integer in FFmpeg: -1 (unset), 0 or 1. */
   hls_allow_cache?: boolean | number
   hls_base_url?: string
   hls_segment_filename?: string
@@ -66,7 +63,7 @@ export type HlsOptions = {
   headers?: string
 }
 
-// AV_OPT_TYPE_DURATION options, where time objects are converted to seconds.
+// FFmpeg's `AV_OPT_TYPE_DURATION` options.
 const durationKeys = ["hls_init_time", "hls_time", "timeout"]
 
 export const hls: OpenMuxerHelper<HlsOptions> = (
