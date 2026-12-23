@@ -34,3 +34,31 @@ jobs:
       - run: pnpm run test:package
         env:
           FFMPEGU_PACKAGE_RUNTIME: ${{ matrix.runtime }}
+  # The lowest version of the `effect` peer range in package.json.
+  minimum-effect:
+    runs-on: ubuntu-latest
+    env:
+      EFFECT_VERSION: 4.0.6
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3
+        with:
+          runtime: node@^26.3.0
+          install: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install the minimum Effect version
+        run: |
+          printf 'overrides:\n' >> pnpm-workspace.yaml
+          for name in effect @effect/platform-node @effect/platform-bun @effect/platform-node-shared @effect/vitest; do
+            printf '  "%s": %s\n' "$name" "$EFFECT_VERSION" >> pnpm-workspace.yaml
+          done
+          pnpm install --no-frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: pnpm run test:node
+      - run: pnpm run test:bun
+      - run: pnpm run test:package

@@ -44,6 +44,12 @@ beforeAll(() => {
     JSON.parse(
       readFileSync(join(root, "node_modules", name, "package.json"), "utf8")
     ).version
+  // Older versions of platform-node and platform-bun accept any newer 4.x of
+  // the package they share, which may need a newer `effect` than theirs.
+  writeFileSync(
+    join(consumer, "pnpm-workspace.yaml"),
+    `overrides:\n  "@effect/platform-node-shared": ${installedVersion("@effect/platform-node")}\n`
+  )
   execute("pnpm", [
     "add",
     "--ignore-scripts",
