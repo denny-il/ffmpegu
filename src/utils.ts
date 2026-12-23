@@ -97,18 +97,20 @@ type ResolvedTimeOptions<T, K extends keyof T> = {
 }
 
 const timeObjectToMilliseconds = (t: TimeObject): number => {
-  const total =
-    (t.hours ?? 0) * MS_IN_HOUR +
-    (t.minutes ?? 0) * MS_IN_MINUTE +
-    (t.seconds ?? 0) * MS_IN_SECOND +
-    (t.milliseconds ?? 0)
+  const parts = [
+    (t.hours ?? 0) * MS_IN_HOUR,
+    (t.minutes ?? 0) * MS_IN_MINUTE,
+    (t.seconds ?? 0) * MS_IN_SECOND,
+    t.milliseconds ?? 0
+  ]
+  const total = parts.reduce((sum, part) => sum + part, 0)
   // Floating point can land just below a whole millisecond (1.001 * 1000 is
   // 1000.9999999999999), which truncation alone would turn into the one before.
+  // The error scales with the parts, which can be larger than their total.
+  const scale = parts.reduce((sum, part) => sum + Math.abs(part), 0)
   const nearest = Math.round(total)
   return Math.trunc(
-    Math.abs(total - nearest) <= Math.abs(total) * Number.EPSILON
-      ? nearest
-      : total
+    Math.abs(total - nearest) <= scale * Number.EPSILON ? nearest : total
   )
 }
 

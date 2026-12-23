@@ -79,6 +79,8 @@ describe("time adapters", () => {
     [{ seconds: 1.001 }, "00:00:01.001"],
     [{ seconds: -1.001 }, "-00:00:01.001"],
     [{ hours: 1, seconds: 8.065 }, "01:00:08.065"],
+    [{ seconds: 1.001, milliseconds: -1000 }, "00:00:00.001"],
+    [{ minutes: 1.001, seconds: -60 }, "00:00:00.060"],
     // Real sub-millisecond parts are still truncated, not rounded.
     [{ milliseconds: 0.9999 }, "00:00:00.000"],
     [{ seconds: 1.0009999 }, "00:00:01.000"]
