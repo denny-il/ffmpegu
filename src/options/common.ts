@@ -28,10 +28,14 @@ const resolveTime = (value: TimeValue): ArgValue =>
         ? secondsNumber(value)
         : value
 
+/**
+ * Common `-f` names. FFmpeg names formats, not file extensions: use
+ * `"matroska"` for `.mkv` and `"mpegts"` for `.ts`. `"aac"` and `"m4a"` only
+ * read; write with `"adts"` and `"ipod"`.
+ */
 export type Format =
   | "mp4"
   | "mov"
-  | "mkv"
   | "matroska"
   | "webm"
   | "avi"
@@ -44,11 +48,11 @@ export type Format =
   | "flac"
   | "ogg"
   | "m4a"
+  | "ipod"
   | "aiff"
   | "caf"
   | "mpeg"
   | "mpegts"
-  | "ts"
   | "3gp"
   | "3g2"
   | "mxf"
