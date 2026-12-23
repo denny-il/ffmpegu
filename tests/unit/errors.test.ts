@@ -75,4 +75,16 @@ describe("errors", () => {
       expect(decoded.toJSON()).toMatchObject({ message })
     }
   )
+
+  it("should encode an Error cause to JSON and keep the original in memory", () => {
+    const cause = new Error("ENOENT")
+    const error = new SpawnError({ binary: "ffmpeg", cause })
+    expect(error.cause).toBe(cause)
+
+    const codec = Schema.toCodecJson(SpawnError)
+    const json = JSON.stringify(Schema.encodeUnknownSync(codec)(error))
+    const decoded = Schema.decodeUnknownSync(codec)(JSON.parse(json))
+    expect(decoded.cause).toBeInstanceOf(Error)
+    expect(decoded.cause).toHaveProperty("message", "ENOENT")
+  })
 })

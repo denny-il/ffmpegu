@@ -37,6 +37,8 @@ const handled = FFmpeg.run(command).pipe(
 )
 ```
 
+Errors are schemas, so they can be sent between processes with `Schema.toCodecJson(ExitError)`. In memory, `cause` is the original value; encoded, it is reduced to JSON: an `Error` keeps its name and message but not its stack, and other values that JSON cannot represent lose detail.
+
 ## Command error reasons
 
 `CommandError` and `OutputError` carry a tagged `reason`. Match on `error.reason._tag`, or handle a single reason with `Effect.catchReason` while the others stay in the error channel:
