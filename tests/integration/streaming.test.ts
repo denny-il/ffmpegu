@@ -37,6 +37,11 @@ const opts = Options.make
 const hasBunMacOutputReset =
   process.platform === "darwin" && !!process.versions.bun
 
+// On macOS ffmpeg can miss the end of a streamed input and never exit. Only the
+// cases seen timing out are skipped. Re-enable them after
+// https://github.com/denny-il/ffmpegu/issues/65.
+const canMissInputEnd = process.platform === "darwin"
+
 const KiB = 1024
 const MiB = 1024 * KiB
 
@@ -300,7 +305,7 @@ describe("producer/consumer rate matrix", () => {
   }
 })
 
-it.live(
+it.live.skipIf(canMissInputEnd)(
   "a blocked sink backpressures a fast producer through both OS pipes",
   () =>
     live(
@@ -807,7 +812,7 @@ describe("multiple descriptors with asymmetric rates", () => {
     30_000
   )
 
-  it.live(
+  it.live.skipIf(canMissInputEnd)(
     "one input fanned out to a held output and a fast output",
     () =>
       live(
@@ -898,7 +903,7 @@ describe("stream outputs", () => {
     )
   }
 
-  it.live(
+  it.live.skipIf(canMissInputEnd)(
     "a consumer that stops pulling backpressures a fast producer",
     () =>
       live(
