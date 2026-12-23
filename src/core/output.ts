@@ -14,7 +14,8 @@ export const STREAM_DESTINATION: unique symbol = Symbol.for(
 
 /**
  * Reads an output's bytes alongside ffmpeg and the other outputs. Its result
- * is ignored; it must read the stream to its end.
+ * is ignored; it must read the stream to its end, and only once: the bytes
+ * cannot be replayed, so retry the whole run rather than the reading.
  */
 export type StreamConsumer<E, R> = (
   stream: Stream.Stream<Uint8Array>
@@ -66,7 +67,8 @@ export class Output<E = never, R = never> {
 
   /**
    * With a function: create an output read by that function, which runs
-   * alongside ffmpeg and must read its stream to the end. Its errors and
+   * alongside ffmpeg and must read its stream to the end, once: a second read
+   * fails the run with `OutputError` (`StreamReadTwice`). Its errors and
    * requirements become the command's; its result is ignored.
    *
    * Without one: create an output whose bytes the caller reads, by passing

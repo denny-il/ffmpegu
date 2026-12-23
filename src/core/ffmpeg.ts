@@ -30,7 +30,8 @@ import {
   ReaderStoppedEarly,
   SinkEndedEarly,
   SpawnError,
-  StreamOutput
+  StreamOutput,
+  StreamReadTwice
 } from "../errors.ts"
 import type { Progress, RunResult } from "../types/index.ts"
 import {
@@ -606,9 +607,10 @@ interface Channels {
   readonly targets: ReadonlyArray<ReadTarget>
   /**
    * Failed by a task that has to be stopped by the supervisor: a descriptor
-   * failed, a source interrupted itself, or a `running.read` reader stopped
-   * before its end. Watched directly because the task's own exit waits for
-   * caller finalizers, which may in turn wait for another task to be stopped.
+   * failed, a source interrupted itself, a function read its stream twice, or a
+   * `running.read` reader stopped before its end. Watched directly because the
+   * task's own exit waits for caller finalizers, which may in turn wait for
+   * another task to be stopped.
    */
   readonly taskFailed?:
     | Deferred.Deferred<never, PipeError | OutputError>
@@ -1086,13 +1088,24 @@ const drainOutput = (
       // the run instead, and the supervisor interrupts the function. Racing the
       // function here would drop its cleanup defects, and keep the failure from
       // the supervisor until its finalizers are done.
-      const bytes = Stream.catchCause(upstream, (cause) =>
+      const abort = (cause: Cause.Cause<PipeError | OutputError>) =>
         Stream.drain(
           Stream.fromEffect(
             Effect.andThen(Deferred.failCause(taskFailed, cause), Effect.never)
           )
         )
-      )
+      // A second read, e.g. by a retry, would miss the bytes already taken and
+      // could still end cleanly, so it fails the run as well.
+      let claimed = false
+      const bytes = Stream.suspend(() => {
+        if (claimed) {
+          return abort(
+            Cause.fail(new OutputError({ reason: new StreamReadTwice({ fd }) }))
+          )
+        }
+        claimed = true
+        return Stream.catchCause(upstream, abort)
+      })
       yield* sink(bytes)
     } else {
       // Told when the sink pulls the failure, before the sink's finalizers.

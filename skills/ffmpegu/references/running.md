@@ -40,6 +40,8 @@ const published = FFmpeg.run(
 )
 ```
 
+A function can read its stream only once. Never retry inside it: a second read fails the run with `OutputError` reason `StreamReadTwice`. Retry the whole run instead.
+
 The function's Effect result is ignored. For `Output.toSink(sink, ...options)`, map non-void sink results with `Sink.map(sink, () => undefined)`.
 
 Sinks and functions must consume through EOF. Early success fails the run with `OutputError` reason `SinkEndedEarly`. They see EOF only after FFmpeg exits with code 0. A nonzero exit interrupts them, and a function may never start if the process fails first. A failing output pipe interrupts a function and reaches a sink as a `PipeError` in its stream, in both cases after the chunk in hand. Put commits on the consumer's success path. Consumers can finish independently, so one commit can succeed before another consumer fails.

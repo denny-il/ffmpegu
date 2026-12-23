@@ -10,7 +10,7 @@ Every failure is a tagged error in the Effect error channel, so it can be handle
 | `SpawnError`       | all                | The binary could not be started (missing, not executable, …).             | `binary`, `cause`                       |
 | `ExitError`        | all                | The process exited with a nonzero code or was killed.                     | `binary`, `exitCode`, `stderr`, `cause` |
 | `PipeError`        | all                | I/O on a library-owned descriptor failed.                                 | `fd`, `direction`, `cause`              |
-| `OutputError`      | FFmpeg runners     | A sink or function completed before EOF, or a reader stopped early.       | `reason` (`SinkEndedEarly`, `ReaderStoppedEarly`) |
+| `OutputError`      | FFmpeg runners     | A sink or function completed before EOF, a function read its stream twice, or a reader stopped early.       | `reason` (`SinkEndedEarly`, `ReaderStoppedEarly`, `StreamReadTwice`) |
 | `ProbeOutputError` | probes             | FFprobe output exceeded `maxOutputBytes`.                                  | `maxOutputBytes`                        |
 | `ProbeDecodeError` | probes             | FFprobe output is not valid probe data or does not match your schema.     | `message`, `cause`                      |
 
@@ -69,6 +69,7 @@ const handled = FFmpeg.run(command).pipe(
 | `InvalidArgument`  |                       | Any other invalid value, including invalid durations and track indices.           |
 | `StreamOutput`     | `count`               | An `Output.toStream(...options)` output does not fit how the command runs: `FFmpeg.run` got one, `FFmpeg.stream` got an output that is not the command's only one, or `running.read` got an output read already or not of its command. `count` is the number of such outputs in the command. |
 | `SinkEndedEarly`   | `fd`                  | (`OutputError` only) a sink or function completed before EOF.                      |
+| `StreamReadTwice`  | `fd`                  | (`OutputError` only) a function read its output's stream more than once, for example by retrying. |
 | `ReaderStoppedEarly` | `fd`                | (`OutputError` only) a `running.read` stream was released before its end.          |
 
 Every reason has a `message`, which is also the error's message. `location` is a `CommandLocation`: `{ _tag: "Global" }`, `{ _tag: "Input", index }`, `{ _tag: "Output", index }`, or `{ _tag: "Probe" }`. When a builder throws while rendering, the thrown value becomes the `CommandError`'s `cause`.
