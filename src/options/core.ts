@@ -10,12 +10,12 @@ export type ArgValue = string | number | boolean | Argument
 /**
  * One entry of an options bundle: a token passed verbatim, a nested bundle, a
  * `[name, value?]` tuple, or a record of named options. Record entries set to
- * `undefined` are omitted.
+ * `undefined`, and tuples with an `undefined` value, are omitted.
  */
 export type Arg =
   | string
   | Options
-  | readonly [string, ArgValue?]
+  | readonly [string, (ArgValue | undefined)?]
   | Readonly<Record<string, ArgValue | undefined>>
 
 /** An immutable list of ffmpeg or ffprobe arguments. */
@@ -43,8 +43,9 @@ export class Options extends Argument {
         args.push(...arg.getArgs(refs))
       } else if (isTupleArg(arg)) {
         const [name, value] = arg
-        if (value === undefined) args.push(optionName(name))
-        else pushOption(args, name, value, refs)
+        // `[name]` is a flag; `[name, undefined]` is an option left unset.
+        if (arg.length === 1) args.push(optionName(name))
+        else if (value !== undefined) pushOption(args, name, value, refs)
       } else if (typeof arg === "object") {
         for (const [name, value] of Object.entries(arg)) {
           // An optional key set to undefined means "not set", as in filters.

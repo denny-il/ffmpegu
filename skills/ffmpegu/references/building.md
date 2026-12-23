@@ -23,7 +23,7 @@ const command = Command.make({
 ```
 
 - Mix bundles, records, tuples, and verbatim single tokens such as `"-y"` in input and output options. Pass `undefined` to skip an optional argument. For one option slot such as `global` or `withGlobal`, wrap multiple forms in `Options.make(...forms)`.
-- Records skip `undefined`. In records and tuples, `true` emits a bare flag and `false` omits it. For a flag that takes a boolean value, pass `1` or `0`. Bundles append in order. Use separate entries for repeated keys such as `map`. Pass values containing spaces as single arguments without shell quotes.
+- Records and `[name, value]` tuples skip `undefined`; `[name]` alone is a flag. In records and tuples, `true` emits a bare flag and `false` omits it. For a flag that takes a boolean value, pass `1` or `0`. Bundles append in order. Use separate entries for repeated keys such as `map`. Pass values containing spaces as single arguments without shell quotes.
 - Use `input.video`, `input.audio`, `input.subtitle`, or `input.data`, optionally with `.track(n)` for a zero-based index within that stream type. The command resolves input indices by identity. Use references as option values or filter inputs.
 
 ## Filters

@@ -16,7 +16,7 @@ An options bundle (`Options.Options`) is an immutable list of FFmpeg arguments. 
 | Reference     | `{ map: input.audio.track(1) }`          | `-map 1:a:1`                   |
 | Bundle        | `Options.crf(23)`                        | `-crf 23`                      |
 
-Names get a leading `-` when they lack one. Record entries keep their insertion order, and a record cannot repeat a key, so use separate records or tuples for repeated options such as several `-map` entries. Record entries set to `undefined` are omitted, so optional settings can be passed as they are. Values are passed straight to the process: no shell is involved, so spaces and quotes need no escaping.
+Names get a leading `-` when they lack one. Record entries keep their insertion order, and a record cannot repeat a key, so use separate records or tuples for repeated options such as several `-map` entries. Record entries set to `undefined` are omitted, and so are tuples with an `undefined` value (`["crf", undefined]`), so optional settings can be passed as they are. Values are passed straight to the process: no shell is involved, so spaces and quotes need no escaping.
 
 References, filters, and other arguments are option values: pass them under a name, as in `{ map: input.video }`, not on their own.
 
