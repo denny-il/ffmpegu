@@ -18,7 +18,7 @@ import {
   ChildProcessSpawner
 } from "effect/process/ChildProcessSpawner"
 import * as Ref from "effect/Ref"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
 import {
@@ -270,13 +270,14 @@ const misuse = (count: number, message: string) =>
   new CommandError({ reason: new StreamOutput({ count, message }) })
 
 /**
- * Forks a run into the current scope. Closing the scope before the outcome
+ * Forks a run into its owning scope. Closing the scope before the outcome
  * was observed interrupts the run (if still running), which terminates ffmpeg
  * and releases the inputs, and then reports what the run failed with,
  * `report` deciding how. Forked and guarded without an interruption point in
  * between, so that no run escapes the finalizer; the run stays interruptible.
  */
 const forkRun = <A>(
+  owner: Scope.Scope,
   run: Effect.Effect<A, unknown, unknown>,
   observed: Ref.Ref<boolean>,
   report: (
@@ -285,8 +286,9 @@ const forkRun = <A>(
 ) =>
   Effect.uninterruptible(
     Effect.gen(function* () {
-      const fiber = yield* run.pipe(Effect.interruptible, Effect.forkScoped)
-      yield* Effect.addFinalizer(() =>
+      const fiber = yield* Effect.forkIn(Effect.interruptible(run), owner)
+      yield* Scope.addFinalizer(
+        owner,
         Effect.gen(function* () {
           if (yield* Ref.get(observed)) return
           const reasons = failureReasons(yield* settle(fiber))
@@ -300,14 +302,20 @@ const forkRun = <A>(
     })
   )
 
-/** Awaits a run forked by `forkRun`, marking its outcome observed. */
+/**
+ * Awaits a run forked by `forkRun`, marking its outcome observed. `owner`, a
+ * scope of the run's own, is closed then: nothing is left to report, and the
+ * caller's scope would otherwise keep every finished run until it closes.
+ */
 const awaitRun = <A>(
   fiber: Fiber.Fiber<A, unknown>,
-  observed: Ref.Ref<boolean>
+  observed: Ref.Ref<boolean>,
+  owner?: Scope.Closeable
 ) =>
   Effect.uninterruptibleMask((restore) =>
     restore(Fiber.await(fiber)).pipe(
       Effect.tap(Ref.set(observed, true)),
+      Effect.tap((exit) => (owner ? Scope.close(owner, exit) : Effect.void)),
       Effect.flatMap((exit) =>
         Exit.isSuccess(exit)
           ? Effect.succeed(exit.value)
@@ -349,7 +357,20 @@ const isReaderStopped = (reason: Cause.Reason<unknown>) =>
 const make = Effect.fnUntraced(function* (settings: Settings) {
   const spawner = yield* ChildProcessSpawner
 
-  const start = Effect.fnUntraced(function* (
+  // A run gets a scope of its own inside the caller's. It is closed if `start`
+  // does not get to return a handle, as nobody could stop the run otherwise.
+  const start = (command: Command<unknown, unknown>, options?: StartOptions) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const owner = yield* Scope.fork(yield* Effect.scope)
+        return yield* restore(startIn(owner, command, options)).pipe(
+          Effect.onError((cause) => Scope.close(owner, Exit.failCause(cause)))
+        )
+      })
+    )
+
+  const startIn = Effect.fnUntraced(function* (
+    owner: Scope.Closeable,
     command: Command<unknown, unknown>,
     options?: StartOptions
   ) {
@@ -396,7 +417,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
         )
       )
     )
-    const fiber = yield* forkRun(run, observed, (reasons) => {
+    const fiber = yield* forkRun(owner, run, observed, (reasons) => {
       // A reader that stopped early stopped the run on its owner's behalf.
       const unobserved = reasons.filter((reason) => !isReaderStopped(reason))
       return unobserved.length === 0
@@ -419,6 +440,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
       return yield* Fiber.join(fiber) as Effect.Effect<never, SpawnError>
     }
 
+    const result = awaitRun(fiber, observed, owner)
     const claimed = new Set<ReadTarget>()
     const read = (output: ReadableOutput) =>
       Stream.unwrap(
@@ -438,7 +460,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
           // Set once the run's outcome reached this reader. One interrupted
           // while still waiting for it did not reach the end of its stream.
           let settled = false
-          const outcome = awaitRun(fiber, observed).pipe(
+          const outcome = result.pipe(
             Effect.onExit((exit) =>
               Effect.sync(() => {
                 settled = !(
@@ -478,7 +500,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
           )
         : Stream.empty,
       read,
-      result: awaitRun(fiber, observed)
+      result
     } satisfies Running<unknown>
   })
 
@@ -536,6 +558,7 @@ const make = Effect.fnUntraced(function* (settings: Settings) {
         // observer, so they fail the stream, as they would fail a cancelled
         // `run`.
         const fiber = yield* forkRun(
+          yield* Effect.scope,
           execute(spawner, settings, compiled, {
             onProgress: options?.onProgress,
             targets: [target]
